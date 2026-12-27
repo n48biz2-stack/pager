@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -21,5 +25,5 @@ jobs:
           zip -qr Pager.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: Pager
+          name: Pager-${{ matrix.os }}
           path: Pager.ipa
