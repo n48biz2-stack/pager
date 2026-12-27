@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-15, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -23,7 +23,10 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Pager.app Payload/
           zip -qr Pager.ipa Payload
+          plutil -p Payload/Pager.app/Info.plist
+          lipo -info Payload/Pager.app/Pager
+          ls -l Pager.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Pager-${{ matrix.os }}
+          name: Pager
           path: Pager.ipa
