@@ -243,3 +243,25 @@ enum Parser {
         return ReminderEntry(date: when, text: rest.isEmpty ? "przypomnienie" : rest.joined(separator: " "))
     }
 }
+
+/// To, co wychodzi z telefonu do publicznego repozytorium: tylko dzień, kod ćwiczenia i dwie liczby.
+/// Wynik powstaje z listy kodów i liczb, nigdy z tekstu, więc nazwy, przypomnienia i usłyszane słowa nie mają jak tu trafić.
+enum Export {
+    static func json(_ lines: [String], calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = calendar.timeZone
+        let rows: [String] = lines.compactMap { line in
+            let p = line.components(separatedBy: " | ")
+            f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            guard p.count == 4, let when = f.date(from: p[0]), let e = Plan.find(p[1]) else { return nil }
+            let n = p[3].components(separatedBy: " x ")
+            guard n.count == 2, let kg = Double(n[0].replacingOccurrences(of: ",", with: ".")), let reps = Int(n[1]),
+                  (0...500).contains(kg), (1...50).contains(reps) else { return nil }
+            f.dateFormat = "yyyy-MM-dd"
+            let day = f.string(from: when.addingTimeInterval(-4 * 3600))   // dzień zmienia się o 4:00, tak jak w widżecie
+            return "[\"\(day)\",\"\(e.id)\",\(kg),\(reps)]"
+        }
+        return "{\"sets\":[" + rows.suffix(400).joined(separator: ",") + "]}"
+    }
+}

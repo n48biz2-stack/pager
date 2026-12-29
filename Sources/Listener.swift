@@ -20,6 +20,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     let logURL = Listener.docs.appendingPathComponent("pager-log.txt")
     let setsURL = Listener.docs.appendingPathComponent("serie.txt")
 
+    let sync = Sync()
     private let remindersURL = Listener.docs.appendingPathComponent("przypomnienia.json")
     private let session = AVAudioSession.sharedInstance()
     private let synth = AVSpeechSynthesizer()
@@ -52,6 +53,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     override init() {
         super.init()
         synth.delegate = self
+        sync.note = { [weak self] in self?.note($0) }
+        loadVoices()
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.sync.tick(self.saved)
+        }
         saved = Self.lines(setsURL)
         if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { reminders = r.filter { $0.date > Date() } }
         let nc = NotificationCenter.default
@@ -272,6 +279,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let line = "\(Self.stamp()) | \(e.id) | \(e.name) | \(amount)"
         Self.append(line, to: setsURL)
         saved.append(line)
+        sync.changed()
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n) (usłyszane: \(text))")
@@ -284,6 +292,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         saved.removeLast()
         try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         note("COFNIĘTE: \(line)")
+        sync.changed()
         let p = parts(line)
         say("Cofnięte. " + (p.count == 4 ? "\(p[2]), \(p[3].replacingOccurrences(of: " x ", with: " na "))" : ""))
     }
@@ -348,7 +357,38 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         speakingSince = Date()
         endTask()
         let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: "pl-PL")
+        u.voice = voice()
+        synth.speak(u)
+    }
+
+    // MARK: Głos
+
+    @Published var voices: [AVSpeechSynthesisVoice] = []
+    @Published var voiceID = UserDefaults.standard.string(forKey: "glos") ?? "" {
+        didSet { UserDefaults.standard.set(voiceID, forKey: "glos") }
+    }
+
+    func loadVoices() {
+        voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "pl-PL" }.sorted { $0.quality.rawValue > $1.quality.rawValue }
+    }
+
+    static func label(_ v: AVSpeechSynthesisVoice) -> String {
+        v.name + (v.quality == .premium ? " (premium)" : v.quality == .enhanced ? " (ulepszony)" : " (podstawowy)")
+    }
+
+    /// Wybrany głos, a bez wyboru najlepszy z pobranych.
+    private func voice() -> AVSpeechSynthesisVoice? {
+        voices.first { $0.identifier == voiceID } ?? voices.first ?? AVSpeechSynthesisVoice(language: "pl-PL")
+    }
+
+    func sample() {
+        let text = "Przysiad, 120 na 5. Seria druga."
+        if running { say(text); return }
+        try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+        try? session.setActive(true)
+        let u = AVSpeechUtterance(string: text)
+        u.voice = voice()
+        synth.stopSpeaking(at: .immediate)
         synth.speak(u)
     }
 

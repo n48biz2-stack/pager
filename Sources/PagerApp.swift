@@ -11,6 +11,7 @@ struct PagerApp: App {
 struct ContentView: View {
     @EnvironmentObject var l: Listener
     @State private var copied = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,16 @@ struct ContentView: View {
                     ForEach(l.reminders) { r in LabeledContent(r.text) { Text(r.date, format: .dateTime.day().month().hour().minute()) } }
                         .onDelete { $0.map { l.reminders[$0] }.forEach(l.remove) }
                 }
+                Section {
+                    Picker("Głos", selection: $l.voiceID) {
+                        Text("Najlepszy dostępny").tag("")
+                        ForEach(l.voices, id: \.identifier) { Text(Listener.label($0)).tag($0.identifier) }
+                    }
+                    Button("Posłuchaj") { l.sample() }
+                } header: { Text("Głos") } footer: {
+                    Text("Lepsze głosy pobierzesz w Ustawieniach iPhone’a, w Dostępności, przy głosach do czytania treści.")
+                }
+                SyncSection(sync: l.sync)
                 Section("Dziennik") {
                     ShareLink("Wyślij dziennik", item: l.logURL)
                     ShareLink("Wyślij serie", item: l.setsURL)
@@ -49,6 +60,26 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Pager")
+            .onChange(of: phase) { if phase == .active { l.loadVoices() } }
+        }
+    }
+}
+
+struct SyncSection: View {
+    @ObservedObject var sync: Sync
+    @State private var key = ""
+
+    var body: some View {
+        Section {
+            LabeledContent("Wysyłanie", value: sync.status)
+            if sync.hasKey {
+                Button("Usuń klucz", role: .destructive) { sync.setKey("") }
+            } else {
+                SecureField("Wklej klucz GitHub", text: $key)
+                Button("Włącz") { sync.setKey(key); key = "" }.disabled(key.isEmpty)
+            }
+        } header: { Text("Widżet Trening") } footer: {
+            Text("Publicznie trafiają tylko: dzień, kod ćwiczenia, kilogramy i powtórzenia.")
         }
     }
 }

@@ -78,5 +78,15 @@ r("pamiętać o psie o 18", d(29, 18), "pamiętać o psie")
 r("o 8 wieczorem suplementy", d(29, 20), "suplementy")
 r("kupić mleko", nil)
 
+check("wysyłka: tylko serie", Export.json([
+    "2026-12-29 17:59:05 23 ciężar 65 na pięć",
+    "2026-12-29 18:20:00 | ? | zadzwoń do mamy 500 600",
+    "2026-12-29 18:21:00 | la1 | TAJNE słowa | 122,5 x 5",
+    "2026-12-30 01:30:00 | la1 | Przysiad | 120 x 6",
+    "2026-12-29 18:22:00 | mama | Przysiad | 120 x 6",
+    "2026-12-29 18:23:00 | la1 | Przysiad | sekret x 6",
+    "PRZYPOMNIENIE o 17:00: lekarz | la1 | x | 1 x 1",
+], calendar: cal), "{\"sets\":[[\"2026-12-29\",\"la1\",122.5,5],[\"2026-12-29\",\"la1\",120.0,6]]}")
+
 print(bad == 0 ? "WSZYSTKO DOBRZE" : "BŁĘDÓW: \(bad)")
 exit(bad == 0 ? 0 : 1)
