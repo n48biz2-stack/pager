@@ -10,6 +10,7 @@ struct PagerApp: App {
 
 struct ContentView: View {
     @EnvironmentObject var l: Listener
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -28,8 +29,18 @@ struct ContentView: View {
                     if !l.heard.isEmpty { Text(l.heard).foregroundStyle(.secondary).lineLimit(3) }
                 }
                 Section("Zapisane serie") {
-                    if l.saved.isEmpty { Text("Powiedz: zapisz serię 23 ciężar 65 na 5").foregroundStyle(.secondary) }
+                    if l.saved.isEmpty { Text("Powiedz: zapisz serię, przysiad, 120 na 5").foregroundStyle(.secondary) }
                     ForEach(Array(l.saved.suffix(10).reversed().enumerated()), id: \.offset) { Text($0.element) }
+                    if !l.today.isEmpty {
+                        Button(copied ? "Skopiowane" : "Kopiuj dzisiejsze serie") { UIPasteboard.general.string = l.today; copied = true }
+                    }
+                    if !l.saved.isEmpty { Button("Cofnij ostatnią", role: .destructive) { l.undo() } }
+                }
+                .onChange(of: l.saved.count) { copied = false }
+                Section("Przypomnienia") {
+                    if l.reminders.isEmpty { Text("Powiedz: przypomnij mi o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
+                    ForEach(l.reminders) { r in LabeledContent(r.text) { Text(r.date, format: .dateTime.day().month().hour().minute()) } }
+                        .onDelete { $0.map { l.reminders[$0] }.forEach(l.remove) }
                 }
                 Section("Dziennik") {
                     ShareLink("Wyślij dziennik", item: l.logURL)

@@ -1,0 +1,245 @@
+import Foundation
+
+/// Zamiana usłyszanego tekstu na serię albo przypomnienie. Bez iOS, żeby dało się to testować osobno.
+struct Token { let raw: String; let norm: String; let colon: Bool }
+
+struct Exercise {
+    let id: String, number: Int, name: String
+    let aliases: [[String]]          // każdy alias: wszystkie początki słów muszą paść
+    var bodyweight = false
+    var workout: String { String(id.prefix(2)) }
+}
+
+struct SetEntry: Equatable { let id: String; let kg: Double; let reps: Int }
+struct ReminderEntry: Equatable { let date: Date; let text: String }
+
+enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij mi" }
+
+enum Plan {
+    static let order = ["ua", "la", "ub", "lb"]
+    static let all: [Exercise] = [
+        Exercise(id: "ua1", number: 1, name: "Wyciskanie na skosie", aliases: [["wycisk", "skos"], ["skos"], ["wycisk"]]),
+        Exercise(id: "ua2", number: 2, name: "Wiosłowanie", aliases: [["wiosl"]]),
+        Exercise(id: "ua3", number: 3, name: "Rozpiętki na maszynie", aliases: [["rozpiet", "maszyn"], ["rozpiet"]]),
+        Exercise(id: "ua4", number: 4, name: "Podciąganie podchwytem", aliases: [["podciag", "podchwyt"], ["podciag"], ["podchwyt"]], bodyweight: true),
+        Exercise(id: "ua5", number: 5, name: "Wznosy bokiem", aliases: [["wznos", "bok"], ["wznos"], ["bokiem"]]),
+        Exercise(id: "ua6", number: 6, name: "Uginanie młotkowe", aliases: [["mlotk"]]),
+        Exercise(id: "ua7", number: 7, name: "Triceps nad głową", aliases: [["tricep", "glow"], ["tricep"]]),
+        Exercise(id: "ua8", number: 8, name: "Biceps jednorącz", aliases: [["bicep", "jednor"], ["bicep", "wyciag"], ["bicep"]]),
+        Exercise(id: "ua9", number: 9, name: "Tył barku", aliases: [["tyl", "bark"], ["bark"]]),
+        Exercise(id: "ua10", number: 10, name: "Przód szyi", aliases: [["przod", "szy"]], bodyweight: true),
+        Exercise(id: "ua11", number: 11, name: "Tył szyi", aliases: [["tyl", "szy"]], bodyweight: true),
+        Exercise(id: "la1", number: 12, name: "Przysiad", aliases: [["przysiad"]]),
+        Exercise(id: "la2", number: 13, name: "Ławka rzymska", aliases: [["wyprost", "rzymsk"], ["rzymsk"], ["wyprost"]], bodyweight: true),
+        Exercise(id: "la3", number: 14, name: "Brzuch na wyciągu", aliases: [["brzuch"]]),
+        Exercise(id: "la4", number: 15, name: "Wspięcia jednonóż", aliases: [["wspiec", "jednon"], ["wspiec"], ["lydk"]]),
+        Exercise(id: "la5", number: 16, name: "Prostowanie nogi jednonóż", aliases: [["prostow", "jednon"], ["prostow"]]),
+        Exercise(id: "la6", number: 17, name: "Uginanie nóg", aliases: [["ugin", "nog", "siedz"], ["ugin", "nog"], ["dwuglow"]]),
+        Exercise(id: "la7", number: 18, name: "Przywodzenie ud", aliases: [["przywodz"]]),
+        Exercise(id: "ub1", number: 19, name: "Wyciskanie na maszynie", aliases: [["wycisk", "maszyn"], ["wycisk"]]),
+        Exercise(id: "ub2", number: 20, name: "Ściąganie drążka", aliases: [["sciag", "drazk"], ["sciag"], ["nachwyt"]]),
+        Exercise(id: "ub3", number: 21, name: "Rozpiętki na wyciągu", aliases: [["rozpiet", "wyciag"], ["rozpiet", "dol"], ["rozpiet"]]),
+        Exercise(id: "ub4", number: 22, name: "Narciarz", aliases: [["narciar"]]),
+        Exercise(id: "ub5", number: 23, name: "Wyciskanie nad głowę", aliases: [["wycisk", "glow"], ["wycisk", "nad"], ["ohp"], ["zolnier"]]),
+        Exercise(id: "ub6", number: 24, name: "Szrugsy", aliases: [["szrug"], ["shrug"], ["szrak"]]),
+        Exercise(id: "ub7", number: 25, name: "Tył barku", aliases: [["tyl", "bark"], ["bark"]]),
+        Exercise(id: "ub8", number: 26, name: "Triceps jednorącz", aliases: [["tricep", "jednor"], ["tricep"]]),
+        Exercise(id: "ub9", number: 27, name: "Biceps na modlitewniku", aliases: [["bicep", "modlit"], ["modlit"], ["bicep"]]),
+        Exercise(id: "ub10", number: 28, name: "Przód szyi", aliases: [["przod", "szy"]], bodyweight: true),
+        Exercise(id: "ub11", number: 29, name: "Tył szyi", aliases: [["tyl", "szy"]], bodyweight: true),
+        Exercise(id: "lb1", number: 30, name: "Martwy ciąg rumuński", aliases: [["martw"], ["rumun"], ["rdl"]]),
+        Exercise(id: "lb2", number: 31, name: "Suwnica jednonóż", aliases: [["suwnic"]]),
+        Exercise(id: "lb3", number: 32, name: "Palce stóp do drążka", aliases: [["palc", "drazk"], ["palc", "stop"]], bodyweight: true),
+        Exercise(id: "lb4", number: 33, name: "Wspięcia na suwnicy", aliases: [["wspiec", "suwnic"], ["wspiec"], ["lydk"]]),
+        Exercise(id: "lb5", number: 34, name: "Uginanie nogi jednonóż", aliases: [["ugin", "nog", "jednon", "siedz"], ["ugin", "nog", "jednon"], ["ugin", "nog"], ["dwuglow"]]),
+        Exercise(id: "lb6", number: 35, name: "Prostowanie nóg", aliases: [["prostow", "siedz"], ["prostow"]]),
+        Exercise(id: "lb7", number: 36, name: "Odwodzenie ud", aliases: [["odwodz"]]),
+    ]
+    static func find(_ id: String) -> Exercise? { all.first { $0.id == id } }
+
+    /// Kolejność, w której rozstrzygamy ćwiczenia o tej samej nazwie: bieżący trening, a gdy go nie ma, następny po ostatnim.
+    static func preference(current: String?, last: String) -> [String] {
+        let from = current.flatMap { order.firstIndex(of: $0) } ?? ((order.firstIndex(of: last) ?? 0) + 1) % 4
+        return (0..<4).map { order[(from + $0) % 4] }
+    }
+
+    static func match(_ words: [String], preference: [String]) -> Exercise? {
+        var best: (Exercise, Int, Int)?
+        for e in all {
+            let hits = e.aliases.filter { a in a.allSatisfy { stem in words.contains { $0.hasPrefix(stem) } } }.map(\.count).max() ?? 0
+            guard hits > 0 else { continue }
+            let rank = preference.firstIndex(of: e.workout) ?? 9
+            if let b = best, hits < b.1 || (hits == b.1 && rank >= b.2) { continue }
+            best = (e, hits, rank)
+        }
+        return best?.0
+    }
+}
+
+enum Parser {
+    // MARK: Tekst
+
+    /// Małe litery bez ogonków, znak w znak, żeby pozycje zgadzały się z oryginałem.
+    static func fold(_ s: String) -> [Character] {
+        let map: [Character: Character] = ["ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z"]
+        return s.map { c in
+            let l = c.lowercased().first ?? c
+            return map[l] ?? l
+        }
+    }
+
+    /// Ostatnie polecenie w tekście i to, co padło po nim.
+    static func command(in text: String) -> (Command, String)? {
+        let raw = Array(text), low = fold(text)
+        var found: (Command, Int, Int)?
+        for c in Command.allCases {
+            let p = Array(c.rawValue)
+            guard low.count >= p.count else { continue }
+            for i in stride(from: low.count - p.count, through: 0, by: -1) where Array(low[i..<(i + p.count)]) == p {
+                if i > (found?.1 ?? -1) { found = (c, i, i + p.count) }
+                break
+            }
+        }
+        guard let f = found else { return nil }
+        var i = f.2
+        while i < raw.count, !raw[i].isWhitespace { i += 1 }
+        return (f.0, String(raw[min(i, raw.count)...]).trimmingCharacters(in: .whitespaces))
+    }
+
+    static func tokens(_ s: String) -> [Token] {
+        let raw = Array(s)
+        var out: [Token] = [], cur: [Character] = [], colon = false
+        func isDigit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
+        func flush() {
+            if !cur.isEmpty { out.append(Token(raw: String(cur), norm: String(fold(String(cur))), colon: colon)); colon = false }
+            cur = []
+        }
+        for (i, c) in raw.enumerated() {
+            let digitAround = i > 0 && i + 1 < raw.count && isDigit(raw[i - 1]) && isDigit(raw[i + 1])
+            if (c == "," || c == ".") && digitAround { cur.append("."); continue }
+            if c == ":" && digitAround { flush(); colon = true; continue }
+            if c == "/" && digitAround && raw[i - 1] == "1" && raw[i + 1] == "2" { cur.append(c); continue }
+            guard c.isLetter || c.isNumber else { flush(); continue }
+            if let l = cur.last, l != ".", l != "/", isDigit(l) != isDigit(c) { flush() }
+            cur.append(c)
+        }
+        flush()
+        return out
+    }
+
+    // MARK: Liczby
+
+    private static let units = ["zero": 0, "jeden": 1, "jedna": 1, "jedno": 1, "raz": 1, "dwa": 2, "dwie": 2, "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6, "siedem": 7, "osiem": 8, "dziewiec": 9]
+    private static let teens = ["dziesiec": 10, "jedenascie": 11, "dwanascie": 12, "trzynascie": 13, "czternascie": 14, "pietnascie": 15, "szesnascie": 16, "siedemnascie": 17, "osiemnascie": 18, "dziewietnascie": 19]
+    private static let tens = ["dwadziescia": 20, "trzydziesci": 30, "czterdziesci": 40, "piecdziesiat": 50, "szescdziesiat": 60, "siedemdziesiat": 70, "osiemdziesiat": 80, "dziewiecdziesiat": 90]
+    private static let hundreds = ["sto": 100, "dwiescie": 200, "trzysta": 300, "czterysta": 400, "piecset": 500]
+
+    struct Num { let value: Double; let start: Int; let end: Int }
+
+    static func numbers(_ t: [Token]) -> [Num] {
+        var out: [Num] = [], i = 0
+        while i < t.count {
+            var v: Double?, j = i
+            if let d = Double(t[i].norm) { v = d; j = i + 1 }
+            else {
+                if let h = hundreds[t[j].norm] { v = Double(h); j += 1 }
+                if j < t.count, let x = teens[t[j].norm] { v = (v ?? 0) + Double(x); j += 1 }
+                else {
+                    if j < t.count, let x = tens[t[j].norm] { v = (v ?? 0) + Double(x); j += 1 }
+                    if j < t.count, let x = units[t[j].norm], x > 0 || v == nil { v = (v ?? 0) + Double(x); j += 1 }
+                }
+            }
+            guard var n = v else { i += 1; continue }
+            if j + 1 < t.count, t[j].norm == "i", t[j + 1].norm == "pol" { n += 0.5; j += 2 }
+            else if j < t.count, t[j].norm == "1/2" { n += 0.5; j += 1 }
+            out.append(Num(value: n, start: i, end: j))
+            i = j
+        }
+        return out
+    }
+
+    // MARK: Seria
+
+    /// Ćwiczenie z nazwy albo numeru, a gdy nie padło, to ostatnio robione.
+    static func set(_ text: String, preference: [String], recent: String?) -> SetEntry? {
+        let t = tokens(text), nums = numbers(t)
+        guard let last = nums.last else { return nil }
+        let words = t.map(\.norm)
+        var e = Plan.match(words, preference: preference)
+        if e == nil, nums.count >= 3 {
+            let n = nums[nums.count - 3].value
+            e = Plan.all.first { Double($0.number) == n }
+        }
+        guard let ex = e ?? recent.flatMap(Plan.find) else { return nil }
+        let kg: Double
+        if nums.count >= 2 { kg = nums[nums.count - 2].value }
+        else if ex.bodyweight || words.contains("bez") { kg = 0 }
+        else { return nil }
+        let reps = Int(last.value)
+        guard (0...500).contains(kg), (1...50).contains(reps) else { return nil }
+        return SetEntry(id: ex.id, kg: kg, reps: reps)
+    }
+
+    static func show(_ x: Double) -> String {
+        x == x.rounded() ? String(Int(x)) : String(x).replacingOccurrences(of: ".", with: ",")
+    }
+
+    // MARK: Przypomnienie
+
+    private static let ordinals = ["pierwszej": 1, "drugiej": 2, "trzeciej": 3, "czwartej": 4, "piatej": 5, "szostej": 6, "siodmej": 7, "osmej": 8, "dziewiatej": 9, "dziesiatej": 10, "jedenastej": 11, "dwunastej": 12, "trzynastej": 13, "czternastej": 14, "pietnastej": 15, "szesnastej": 16, "siedemnastej": 17, "osiemnastej": 18, "dziewietnastej": 19]
+
+    private static func unit(_ w: String) -> Double? {
+        if w.hasPrefix("minut") || w == "min" { return 60 }
+        if w.hasPrefix("godzin") || w == "godz" || w == "h" { return 3600 }
+        return nil
+    }
+
+    static func reminder(_ text: String, now: Date, calendar: Calendar = .current) -> ReminderEntry? {
+        let t = tokens(text), nums = numbers(t)
+        var used = IndexSet(), date: Date?
+        for i in t.indices where t[i].norm == "za" && i + 1 < t.count {
+            let w = t[i + 1].norm
+            if let u = unit(w) { date = now.addingTimeInterval(u); used.insert(integersIn: i...(i + 1)) }
+            else if i + 2 < t.count, let u = unit(t[i + 2].norm), w == "pol" || w.hasPrefix("poltor") {
+                date = now.addingTimeInterval(u * (w == "pol" ? 0.5 : 1.5)); used.insert(integersIn: i...(i + 2))
+            } else if let n = nums.first(where: { $0.start == i + 1 }), n.end < t.count, let u = unit(t[n.end].norm), n.value > 0 {
+                date = now.addingTimeInterval(u * n.value); used.insert(integersIn: i...n.end)
+            }
+            if date != nil { break }
+        }
+        if date == nil {
+            for i in t.indices where t[i].norm == "o" && i + 1 < t.count {
+                var h: Int?, end = i + 2, minute = 0
+                let w = t[i + 1].norm
+                if w == "dwudziestej" {
+                    h = 20
+                    if end < t.count, let x = ordinals[t[end].norm], x <= 3 { h = 20 + x; end += 1 }
+                } else if let x = ordinals[w] { h = x }
+                else if let x = Int(w) { h = x }
+                else if let n = nums.first(where: { $0.start == i + 1 }) { h = Int(n.value); end = n.end }
+                guard let hour = h, (0...24).contains(hour) else { continue }
+                if let m = nums.first(where: { $0.start == end }), (0...59).contains(m.value), m.value >= 10 || t[end].colon {
+                    minute = Int(m.value); end = m.end
+                }
+                used.insert(integersIn: i..<end)
+                let day = t.firstIndex { $0.norm == "jutro" }, eve = t.firstIndex { $0.norm == "wieczorem" }
+                for k in [day, eve, t.firstIndex { ["dzis", "dzisiaj", "rano"].contains($0.norm) }] { if let k { used.insert(k) } }
+                let start = calendar.startOfDay(for: now)
+                func at(_ d: Int, _ hh: Int) -> Date? {
+                    calendar.date(byAdding: .day, value: d, to: start).flatMap { calendar.date(bySettingHour: hh % 24, minute: minute, second: 0, of: $0) }
+                }
+                let eveHour = eve != nil && hour < 12 ? hour + 12 : hour
+                if day != nil { date = at(1, eveHour) }
+                else if let d = at(eveHour == 24 ? 1 : 0, eveHour), d > now { date = d }
+                else if eveHour < 12, let d = at(0, eveHour + 12), d > now { date = d }   // „o 5" po południu znaczy 17
+                else { date = at(1, eveHour) }
+                break
+            }
+        }
+        guard let when = date else { return nil }
+        let words = t.indices.filter { !used.contains($0) }.map { t[$0].raw }
+        let skip: Set<String> = ["zeby", "zebym", "ze"]
+        let rest = words.drop { skip.contains(String(fold($0))) }
+        return ReminderEntry(date: when, text: rest.isEmpty ? "przypomnienie" : rest.joined(separator: " "))
+    }
+}

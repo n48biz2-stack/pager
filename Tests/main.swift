@@ -1,0 +1,82 @@
+import Foundation
+
+var bad = 0
+func check<T: Equatable>(_ name: String, _ got: T, _ want: T) {
+    if got != want { bad += 1; print("ŹLE  \(name): \(got), miało być \(want)") } else { print("ok   \(name)") }
+}
+let lower = Plan.preference(current: nil, last: "ua")          // następny po Upper A jest Lower A
+func s(_ text: String, _ id: String?, _ kg: Double = 0, _ reps: Int = 0, pref: [String] = lower, recent: String? = nil) {
+    check(text, Parser.set(text, preference: pref, recent: recent), id.map { SetEntry(id: $0, kg: kg, reps: reps) })
+}
+check("kolejność", lower, ["la", "ub", "lb", "ua"])
+s("23 ciężar 65 na pięć", "ub5", 65, 5)
+s("100 ciężar 200 na pięć", nil)
+s("300 na pięć", "la1", 300, 5, recent: "la1")
+s("300 na pięć", nil)
+s("przysiad 120 na 6", "la1", 120, 6)
+s("Przysiad sto dwadzieścia na pięć", "la1", 120, 5)
+s("przysiad ze sztangą 122,5 kg na 5 powtórzeń", "la1", 122.5, 5)
+s("wznosy bokiem dwanaście i pół na osiem", "ua5", 12.5, 8)
+s("wznosy bokiem 12 i pół na 8", "ua5", 12.5, 8)
+s("wyciskanie skos 90 na 6", "ua1", 90, 6)
+s("wyciskanie nad głowę 65 na 5", "ub5", 65, 5)
+s("OHP 65 na 5", "ub5", 65, 5)
+s("triceps nad głową 50 na 11", "ua7", 50, 11)
+s("triceps 24 na 8", "ub8", 24, 8, pref: ["ub", "lb", "ua", "la"])
+s("tył barku 67 na 8", "ub7", 67, 8)
+s("tył barku 67 na 8", "ua9", 67, 8, pref: ["ua", "la", "ub", "lb"])
+s("przód szyi zero na osiemnaście", "ua10", 0, 18, pref: ["ua", "la", "ub", "lb"])
+s("podchwyt 7", "ua4", 0, 7)
+s("podchwyt siedem razy", "ua4", 0, 7)
+s("ławka rzymska 60 na 7", "la2", 60, 7)
+s("prostowanie nogi 86 na 8", "la5", 86, 8)
+s("prostowanie nóg 86 na 8", "lb6", 86, 8, pref: ["lb", "ua", "la", "ub"])
+s("uginanie nóg 86 na siedem", "la6", 86, 7)
+s("uginanie młotkowe 17,5 na 8", "ua6", 17.5, 8)
+s("uginanie nogi jednonóż siedząc 86 na 6", "lb5", 86, 6)
+s("wspięcia na suwnicy 150 na 10", "lb4", 150, 10)
+s("wspięcia 20 na 10", "la4", 20, 10)
+s("ściąganie drążka 90 na 8", "ub2", 90, 8)
+s("palce do drążka 12", "lb3", 0, 12)
+s("martwy ciąg rumuński 100 na 6", "lb1", 100, 6)
+s("rozpiętki 141x6", "ub3", 141, 6)
+s("przysiad 120", nil)
+s("przysiad", nil)
+s("przysiad 1200 na 5", nil)
+
+func c(_ text: String, _ want: Command?, _ rest: String = "") {
+    let got = Parser.command(in: text)
+    check(text, got?.0, want); if want != nil { check("  reszta", got?.1, rest) }
+}
+c("no i mówię mu Zapisz serię przysiad 120 na 5", .set, "przysiad 120 na 5")
+c("zapisz serie, skos 90 na 6", .set, "skos 90 na 6")
+c("zapisz serię", .set, "")
+c("zapisz serię skos 90 na 6 cofnij serię", .undo, "")
+c("przypomnij mi za godzinę Żabka", .remind, "za godzinę Żabka")
+c("zwykła rozmowa o treningu", nil)
+
+var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Warsaw")!
+func d(_ day: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))! }
+func r(_ text: String, _ at: Date?, _ what: String = "", now: Date = d(29, 14)) {
+    check(text, Parser.reminder(text, now: now, calendar: cal), at.map { ReminderEntry(date: $0, text: what) })
+}
+r("za 2 godziny zadzwonić do mamy", d(29, 16), "zadzwonić do mamy")
+r("za dwie godziny zadzwonić", d(29, 16), "zadzwonić")
+r("za pół godziny pranie", d(29, 14, 30), "pranie")
+r("za półtorej godziny pranie", d(29, 15, 30), "pranie")
+r("za godzinę wyjąć mięso", d(29, 15), "wyjąć mięso")
+r("za 15 minut żebym wyszedł", d(29, 14, 15), "wyszedł")
+r("o 17 trening", d(29, 17), "trening")
+r("o 17:05 trening", d(29, 17, 5), "trening")
+r("o siedemnastej trzydzieści trening", d(29, 17, 30), "trening")
+r("o dwudziestej pierwszej suplementy", d(29, 21), "suplementy")
+r("o 5 trening", d(29, 17), "trening")
+r("o 8 suplementy", d(30, 8), "suplementy", now: d(29, 23))
+r("jutro o 9 zadzwonić do Galilu", d(30, 9), "zadzwonić do Galilu")
+r("zadzwonić do mamy o 18", d(29, 18), "zadzwonić do mamy")
+r("pamiętać o psie o 18", d(29, 18), "pamiętać o psie")
+r("o 8 wieczorem suplementy", d(29, 20), "suplementy")
+r("kupić mleko", nil)
+
+print(bad == 0 ? "WSZYSTKO DOBRZE" : "BŁĘDÓW: \(bad)")
+exit(bad == 0 ? 0 : 1)

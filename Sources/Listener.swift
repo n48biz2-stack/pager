@@ -2,14 +2,17 @@ import AVFoundation
 import Speech
 import UserNotifications
 
-/// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", zapisuje i odpowiada głosem.
+/// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "przypomnij mi", zapisuje i odpowiada głosem.
 /// Każde zdarzenie trafia do pliku pager-log.txt, żeby było widać, kiedy i dlaczego przestał słuchać.
+struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String }
+
 final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var running = false
     @Published var input = "brak"
     @Published var level: Float = -120
     @Published var heard = ""
     @Published var saved: [String] = []
+    @Published var reminders: [Reminder] = []
     @Published var log: [String] = []
     @Published var startedAt: Date?
 
@@ -17,7 +20,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     let logURL = Listener.docs.appendingPathComponent("pager-log.txt")
     let setsURL = Listener.docs.appendingPathComponent("serie.txt")
 
-    private let phrase = "zapisz seri"
+    private let remindersURL = Listener.docs.appendingPathComponent("przypomnienia.json")
     private let session = AVAudioSession.sharedInstance()
     private let synth = AVSpeechSynthesizer()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "pl-PL"))
@@ -26,7 +29,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var taskStart = Date()
     private var generation = 0
     private var timer: Timer?
-    private var pending: String?
+    private var pending: (Command, String)?
+    private var heardAt = Date()
+    private var speakingSince = Date()
+    private var failures = 0
     private var pendingSince = Date()
     private var pendingChanged = Date()
     private var speaking = false
@@ -47,6 +53,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         super.init()
         synth.delegate = self
         saved = Self.lines(setsURL)
+        if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { reminders = r.filter { $0.date > Date() } }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
@@ -123,12 +130,15 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             lastSound = Date()
             lock.unlock()
             retryAt = nil
+            failures = 0
             updateInput()
             note("SŁUCHA (\(why)): \(input), \(Int(format.sampleRate)) Hz")
             if !speaking { newTask() }
         } catch {
-            if retryAt == nil { alert() }
-            retryAt = Date().addingTimeInterval(5)
+            // Najpierw szybkie próby: przełączenie dźwięku trwa zwykle ułamek sekundy.
+            failures += 1
+            if failures == 4 { alert() }
+            retryAt = Date().addingTimeInterval([0.5, 1, 2][min(failures, 3) - 1] + (failures > 3 ? 3 : 0))
             note("BŁĄD (\(why)): \(error.localizedDescription)")
         }
     }
@@ -160,7 +170,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.shouldReportPartialResults = true
         r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        r.contextualStrings = ["zapisz serię", "ciężar"]
+        r.contextualStrings = ["zapisz serię", "cofnij serię", "przypomnij mi", "ciężar", "OHP", "podchwyt", "młotkowe"] + Plan.all.map(\.name)
         lock.lock()
         request = r
         lock.unlock()
@@ -189,42 +199,153 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func handle(_ text: String) {
+        if heard != text { heardAt = Date() }
         heard = text
-        guard let at = text.range(of: phrase, options: [.caseInsensitive, .backwards]) else { return }
-        // Za hasłem zostaje reszta słowa "serię", stąd ucięcie do pierwszej spacji.
-        let rest = String(text[at.upperBound...].drop(while: { !$0.isWhitespace })).trimmingCharacters(in: .whitespaces)
+        guard let found = Parser.command(in: text) else { return }
         if pending == nil {
             pendingSince = Date()
-            note("HASŁO usłyszane")
+            note("HASŁO usłyszane: \(found.0.rawValue)…")
         }
-        if pending != rest {
-            pending = rest
+        if pending?.0 != found.0 || pending?.1 != found.1 {
+            pending = found
             pendingChanged = Date()
         }
     }
 
     private func finish() {
-        guard let text = pending else { return }
+        guard let (command, text) = pending else { return }
         let quiet = Date().timeIntervalSince(pendingChanged)
+        if command == .undo {
+            guard quiet > 1 else { return }
+            pending = nil
+            undo()
+            return
+        }
         if text.isEmpty {
             guard Date().timeIntervalSince(pendingSince) > 8 else { return }
             pending = nil
-            say("Nie usłyszałem serii")
+            say(command == .set ? "Nie usłyszałem serii" : "Nie usłyszałem przypomnienia")
             return
         }
+        // Gdy wpis jest jeszcze niepełny, czekamy dłużej: ktoś się zastanawia nad liczbą.
         guard quiet > 1.8 else { return }
-        pending = nil
-        let line = "\(Self.stamp()) \(text)"
+        if command == .set {
+            let entry = Parser.set(text, preference: preference(), recent: recent()?.id)
+            guard entry != nil || quiet > 4 else { return }
+            pending = nil
+            save(entry, text)
+        } else {
+            let entry = Parser.reminder(text, now: Date())
+            guard entry != nil || quiet > 4 else { return }
+            pending = nil
+            remind(entry, text)
+        }
+    }
+
+    // MARK: Serie. Wiersz: data godzina | id | nazwa | kg x powtórzenia
+
+    private func parts(_ line: String) -> [String] { line.components(separatedBy: " | ") }
+
+    /// Ostatnie ćwiczenie, jeśli było w ciągu 20 minut.
+    private func recent() -> Exercise? {
+        guard let l = saved.last(where: { parts($0).count == 4 }), let t = Self.date(parts(l)[0]), Date().timeIntervalSince(t) < 1200 else { return nil }
+        return Plan.find(parts(l)[1])
+    }
+
+    private func preference() -> [String] {
+        guard let l = saved.last(where: { parts($0).count == 4 }), let t = Self.date(parts(l)[0]), let e = Plan.find(parts(l)[1]) else {
+            return Plan.preference(current: nil, last: "ua")   // Upper A zrobiony 28.12, zanim powstała ta wersja
+        }
+        return Plan.preference(current: Date().timeIntervalSince(t) < 4 * 3600 ? e.workout : nil, last: e.workout)
+    }
+
+    private func save(_ entry: SetEntry?, _ text: String) {
+        guard let entry, let e = Plan.find(entry.id) else {
+            let line = "\(Self.stamp()) | ? | \(text.replacingOccurrences(of: "|", with: " "))"
+            Self.append(line, to: setsURL)
+            saved.append(line)
+            note("NIEROZPOZNANE: \(text)")
+            say("Nie rozumiem serii. Powiedz nazwę, ciężar, na ile razy.")
+            return
+        }
+        let amount = "\(Parser.show(entry.kg)) x \(entry.reps)"
+        let line = "\(Self.stamp()) | \(e.id) | \(e.name) | \(amount)"
         Self.append(line, to: setsURL)
         saved.append(line)
-        note("ZAPISANE: \(text)")
-        say("Zapisane. \(text)")
+        let day = Self.stamp().prefix(10)
+        let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
+        note("ZAPISANE: \(e.name) \(amount), seria \(n) (usłyszane: \(text))")
+        let weight = entry.kg == 0 ? "bez ciężaru" : Parser.show(entry.kg)
+        say("\(e.name), \(weight) na \(entry.reps). Seria \(n).")
+    }
+
+    func undo() {
+        guard let line = saved.last else { say("Nie ma czego cofnąć"); return }
+        saved.removeLast()
+        try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        note("COFNIĘTE: \(line)")
+        let p = parts(line)
+        say("Cofnięte. " + (p.count == 4 ? "\(p[2]), \(p[3].replacingOccurrences(of: " x ", with: " na "))" : ""))
+    }
+
+    /// Dzisiejsze serie do wklejenia w czacie.
+    var today: String {
+        let day = Self.stamp().prefix(10)
+        return saved.filter { $0.hasPrefix(day) }.joined(separator: "\n")
+    }
+
+    // MARK: Przypomnienia
+
+    private func remind(_ entry: ReminderEntry?, _ text: String) {
+        guard let entry else {
+            note("PRZYPOMNIENIE bez godziny: \(text)")
+            say("Nie usłyszałem godziny. Powiedz: przypomnij mi o siedemnastej, i co.")
+            return
+        }
+        let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text)
+        reminders.append(r)
+        reminders.sort { $0.date < $1.date }
+        storeReminders()
+        let c = UNMutableNotificationContent()
+        c.title = "Pager"
+        c.body = r.text
+        c.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, r.date.timeIntervalSinceNow), repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: r.id, content: c, trigger: trigger))
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "pl_PL")
+        f.dateFormat = "HH:mm"
+        let when = (Calendar.current.isDateInToday(r.date) ? "o " : "jutro o ") + f.string(from: r.date)
+        note("PRZYPOMNIENIE \(when): \(r.text)")
+        say("Przypomnę \(when): \(r.text)")
+    }
+
+    func remove(_ r: Reminder) {
+        reminders.removeAll { $0.id == r.id }
+        storeReminders()
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [r.id])
+        note("USUNIĘTE przypomnienie: \(r.text)")
+    }
+
+    private func storeReminders() {
+        try? JSONEncoder().encode(reminders).write(to: remindersURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Powiadomienie wysyła system, a tu dochodzi głos w słuchawce.
+    private func speakDue() {
+        guard !speaking, pending == nil, let r = reminders.first, r.date <= Date() else { return }
+        reminders.removeFirst()
+        storeReminders()
+        note("PRZYPOMINAM: \(r.text)")
+        say("Przypomnienie: \(r.text)")
     }
 
     // MARK: Mowa
 
     private func say(_ text: String) {
+        guard running else { return }
         speaking = true
+        speakingSince = Date()
         endTask()
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice(language: "pl-PL")
@@ -253,6 +374,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         lock.unlock()
         level = shown
         finish()
+        // Po zerwaniu dźwięku system nie zawsze zgłasza koniec mówienia, a wtedy aplikacja zostałaby głucha.
+        if speaking, now.timeIntervalSince(speakingSince) > 20 {
+            note("mowa utknęła, wracam do słuchania")
+            synth.stopSpeaking(at: .immediate)
+            speaking = false
+        }
 
         if let at = retryAt {
             if now >= at { restart("ponowna próba") }
@@ -271,7 +398,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         silentWarned = false
 
-        if !speaking, pending == nil, task == nil || now.timeIntervalSince(taskStart) > 50 { newTask() }
+        let age = now.timeIntervalSince(taskStart)
+        // Nowe rozpoznawanie tylko w ciszy, żeby nie przeciąć hasła w połowie.
+        if !speaking, pending == nil, task == nil || age > 90 || (age > 50 && now.timeIntervalSince(heardAt) > 1.5) { newTask() }
+        speakDue()
         if now.timeIntervalSince(lastMinute) >= 60 {
             lastMinute = now
             lock.lock()
@@ -340,6 +470,13 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         f.locale = Locale(identifier: "pl_PL")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return f.string(from: Date())
+    }
+
+    private static func date(_ s: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "pl_PL")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.date(from: s)
     }
 
     private static func lines(_ url: URL) -> [String] {
