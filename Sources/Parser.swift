@@ -13,7 +13,7 @@ struct Exercise {
 struct SetEntry: Equatable { let id: String; let kg: Double; let reps: Int }
 struct ReminderEntry: Equatable { let date: Date; let text: String }
 
-enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij mi" }
+enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij" }
 
 enum Plan {
     static let order = ["ua", "la", "ub", "lb"]
@@ -96,6 +96,8 @@ enum Parser {
             let p = Array(c.rawValue)
             guard low.count >= p.count else { continue }
             for i in stride(from: low.count - p.count, through: 0, by: -1) where Array(low[i..<(i + p.count)]) == p {
+                // Samo „przypomnij mi" pada w zwykłych rozmowach, więc musi je poprzedzać imię aplikacji.
+                if c == .remind, !calledByName(low[..<i]) { continue }
                 if i > (found?.1 ?? -1) { found = (c, i, i + p.count) }
                 break
             }
@@ -103,7 +105,18 @@ enum Parser {
         guard let f = found else { return nil }
         var i = f.2
         while i < raw.count, !raw[i].isWhitespace { i += 1 }
-        return (f.0, String(raw[min(i, raw.count)...]).trimmingCharacters(in: .whitespaces))
+        var rest = String(raw[min(i, raw.count)...]).trimmingCharacters(in: .whitespaces)
+        if f.0 == .remind {
+            if rest.lowercased() == "mi" { rest = "" }
+            else if rest.lowercased().hasPrefix("mi ") { rest = String(rest.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
+        }
+        return (f.0, rest)
+    }
+
+    /// „Pager" bywa zapisywane różnie, zależnie od wymowy.
+    private static func calledByName(_ before: ArraySlice<Character>) -> Bool {
+        let word = String(before.reversed().drop { !$0.isLetter }.prefix { $0.isLetter }.reversed())
+        return ["pager", "pagier", "pejdz", "pejg", "pejdg", "pejer", "padzer", "pedzer", "peger"].contains { word.hasPrefix($0) }
     }
 
     static func tokens(_ s: String) -> [Token] {

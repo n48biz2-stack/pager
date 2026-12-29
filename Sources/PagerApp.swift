@@ -39,7 +39,7 @@ struct ContentView: View {
                 }
                 .onChange(of: l.saved.count) { copied = false }
                 Section("Przypomnienia") {
-                    if l.reminders.isEmpty { Text("Powiedz: przypomnij mi o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
+                    if l.reminders.isEmpty { Text("Powiedz: Pager, przypomnij o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
                     ForEach(l.reminders) { r in LabeledContent(r.text) { Text(r.date, format: .dateTime.day().month().hour().minute()) } }
                         .onDelete { $0.map { l.reminders[$0] }.forEach(l.remove) }
                 }
@@ -53,9 +53,24 @@ struct ContentView: View {
                     Text("Lepsze głosy pobierzesz w Ustawieniach iPhone’a, w Dostępności, przy głosach do czytania treści.")
                 }
                 SyncSection(sync: l.sync)
+                Section {
+                    if l.learning {
+                        Text(l.prompt).font(.title2.bold())
+                        Button("Przerwij", role: .destructive) { l.endLesson() }
+                    } else {
+                        ForEach(Listener.lessons.indices, id: \.self) { i in
+                            let x = Listener.lessons[i]
+                            Button { l.learn(i) } label: { LabeledContent(x.title, value: "\(l.samples[x.folder] ?? 0)") }.disabled(!l.running)
+                        }
+                        if l.samples.values.contains(where: { $0 > 0 }) { Button("Usuń nagrania", role: .destructive) { l.deleteSamples() } }
+                    }
+                } header: { Text("Nauka hasła") } footer: {
+                    Text("Stuknięcie nagrywa 10 próbek po 2,5 sekundy. Tylko wtedy dźwięk jest zapisywany, w folderze „nagrania” na telefonie.")
+                }
                 Section("Dziennik") {
                     ShareLink("Wyślij dziennik", item: l.logURL)
                     ShareLink("Wyślij serie", item: l.setsURL)
+                    if !l.log.isEmpty { Button("Wyczyść dziennik", role: .destructive) { l.clearLog() } }
                     ForEach(Array(l.log.suffix(30).reversed().enumerated()), id: \.offset) { Text($0.element).font(.caption.monospaced()) }
                 }
             }

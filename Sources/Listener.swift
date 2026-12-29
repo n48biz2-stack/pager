@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 import UserNotifications
 
-/// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "przypomnij mi", zapisuje i odpowiada głosem.
+/// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "Pager, przypomnij", zapisuje i odpowiada głosem.
 /// Każde zdarzenie trafia do pliku pager-log.txt, żeby było widać, kiedy i dlaczego przestał słuchać.
 struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String }
 
@@ -32,6 +32,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var timer: Timer?
     private var pending: (Command, String)?
     private var heardAt = Date()
+    private var lastText = 0             // tylko skrót tekstu, żeby poznać, że coś się zmieniło
+    @Published var learning = false
+    @Published var prompt = ""
+    @Published var samples: [String: Int] = [:]
+    private var lesson: Task<Void, Never>?
     private var speakingSince = Date()
     private var failures = 0
     private var pendingSince = Date()
@@ -49,12 +54,16 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var minutePeak: Float = -120
     private var lastBuffer = Date()
     private var lastSound = Date()
+    private var recent: [AVAudioPCMBuffer] = []   // ostatnie 1,5 s dźwięku, tylko w pamięci
+    private var sampleURL: URL?
+    private var sampleFile: AVAudioFile?
 
     override init() {
         super.init()
         synth.delegate = self
         sync.note = { [weak self] in self?.note($0) }
         loadVoices()
+        countSamples()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.sync.tick(self.saved)
@@ -98,6 +107,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        lesson?.cancel()
+        endLesson()
         running = false
         startedAt = nil
         timer?.invalidate()
@@ -140,7 +151,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             failures = 0
             updateInput()
             note("SŁUCHA (\(why)): \(input), \(Int(format.sampleRate)) Hz")
-            if !speaking { newTask() }
+            if !speaking, !learning { newTask() }
         } catch {
             // Najpierw szybkie próby: przełączenie dźwięku trwa zwykle ułamek sekundy.
             failures += 1
@@ -161,8 +172,31 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         peak = max(peak, db)
         minutePeak = max(minutePeak, db)
         let current = request
+        // Zapis dźwięku istnieje tylko podczas nauki hasła, po stuknięciu przycisku.
+        if let url = sampleURL {
+            if sampleFile == nil {
+                let f = buffer.format
+                sampleFile = try? AVAudioFile(forWriting: url, settings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: f.sampleRate, AVNumberOfChannelsKey: f.channelCount,
+                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+                ], commonFormat: f.commonFormat, interleaved: f.isInterleaved)
+            }
+            try? sampleFile?.write(from: buffer)
+        } else if let copy = Self.copy(buffer) {
+            recent.append(copy)
+            var kept = recent.reduce(0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+            while kept > 1.5, let first = recent.first { kept -= Double(first.frameLength) / first.format.sampleRate; recent.removeFirst() }
+        }
         lock.unlock()
         current?.append(buffer)
+    }
+
+    private static func copy(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let from = b.floatChannelData, let to = c.floatChannelData else { return nil }
+        c.frameLength = b.frameLength
+        let n = b.format.isInterleaved ? 1 : Int(b.format.channelCount), size = Int(b.frameLength) * (b.format.isInterleaved ? Int(b.format.channelCount) : 1)
+        for i in 0..<n { to[i].update(from: from[i], count: size) }
+        return c
     }
 
     private func updateInput() {
@@ -171,14 +205,20 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Rozpoznawanie
 
-    private func newTask() {
+    /// Nowe rozpoznawanie wyrzuca cały dotychczasowy tekst. Końcówka dźwięku przechodzi dalej,
+    /// żeby nie przepadł początek hasła powiedzianego w chwili wymiany.
+    private func newTask(keepTail: Bool = false) {
         endTask()
+        lastText = 0
+        heard = ""
         guard running, let recognizer, recognizer.isAvailable else { return }
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.shouldReportPartialResults = true
         r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        r.contextualStrings = ["zapisz serię", "cofnij serię", "przypomnij mi", "ciężar", "OHP", "podchwyt", "młotkowe"] + Plan.all.map(\.name)
+        r.contextualStrings = ["zapisz serię", "cofnij serię", "Pager, przypomnij", "ciężar", "OHP", "podchwyt", "młotkowe"] + Plan.all.map(\.name)
         lock.lock()
+        if keepTail { recent.forEach(r.append) }
+        recent = []
         request = r
         lock.unlock()
         taskStart = Date()
@@ -206,9 +246,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func handle(_ text: String) {
-        if heard != text { heardAt = Date() }
-        heard = text
+        let hash = text.hashValue
+        if hash != lastText { heardAt = Date(); lastText = hash }
         guard let found = Parser.command(in: text) else { return }
+        heard = found.1   // na ekran idzie tylko to, co padło po haśle
         if pending == nil {
             pendingSince = Date()
             note("HASŁO usłyszane: \(found.0.rawValue)…")
@@ -268,10 +309,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private func save(_ entry: SetEntry?, _ text: String) {
         guard let entry, let e = Plan.find(entry.id) else {
-            let line = "\(Self.stamp()) | ? | \(text.replacingOccurrences(of: "|", with: " "))"
-            Self.append(line, to: setsURL)
-            saved.append(line)
-            note("NIEROZPOZNANE: \(text)")
+            note("NIEROZPOZNANA seria (treści nie zapisuję)")
             say("Nie rozumiem serii. Powiedz nazwę, ciężar, na ile razy.")
             return
         }
@@ -282,7 +320,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         sync.changed()
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
-        note("ZAPISANE: \(e.name) \(amount), seria \(n) (usłyszane: \(text))")
+        note("ZAPISANE: \(e.name) \(amount), seria \(n)")
         let weight = entry.kg == 0 ? "bez ciężaru" : Parser.show(entry.kg)
         say("\(e.name), \(weight) na \(entry.reps). Seria \(n).")
     }
@@ -307,8 +345,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private func remind(_ entry: ReminderEntry?, _ text: String) {
         guard let entry else {
-            note("PRZYPOMNIENIE bez godziny: \(text)")
-            say("Nie usłyszałem godziny. Powiedz: przypomnij mi o siedemnastej, i co.")
+            note("PRZYPOMNIENIE bez godziny (treści nie zapisuję)")
+            say("Nie usłyszałem godziny. Powiedz: pager, przypomnij o siedemnastej, i co.")
             return
         }
         let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text)
@@ -342,11 +380,76 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Powiadomienie wysyła system, a tu dochodzi głos w słuchawce.
     private func speakDue() {
-        guard !speaking, pending == nil, let r = reminders.first, r.date <= Date() else { return }
+        guard !speaking, !learning, pending == nil, let r = reminders.first, r.date <= Date() else { return }
         reminders.removeFirst()
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
         say("Przypomnienie: \(r.text)")
+    }
+
+    // MARK: Nauka hasła. Nagrywa tylko po stuknięciu, do folderu „nagrania".
+
+    static let lessons: [(folder: String, title: String, phrases: [String])] = [
+        ("zapisz-serie", "Zapisz serię", ["zapisz serię"]),
+        ("cofnij-serie", "Cofnij serię", ["cofnij serię"]),
+        ("pager-przypomnij", "Pager, przypomnij", ["pager, przypomnij"]),
+        ("podobne", "Podobne słowa", ["zapisz to", "napisz serię", "zapisz się", "ostatnia seria", "zapisał serię", "przypomnij mi", "cofnij to", "cała seria", "pager", "zapisz mi"]),
+        ("tlo", "Zwykła mowa i tło", ["cokolwiek innego albo cisza"]),
+    ]
+    static let samplesURL = docs.appendingPathComponent("nagrania")
+
+    func learn(_ index: Int) {
+        guard running, !learning else { return }
+        let l = Self.lessons[index], dir = Self.samplesURL.appendingPathComponent(l.folder)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        learning = true
+        pending = nil
+        endTask()
+        note("NAUKA: \(l.title)")
+        lesson = Task { @MainActor [weak self] in
+            for i in 0..<10 {
+                self?.prompt = "\(i + 1) z 10. Przygotuj się"
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.learning, !Task.isCancelled else { return }
+                self.prompt = "Powiedz: \(l.phrases[i % l.phrases.count])"
+                self.sample(to: dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970 * 1000)).wav"))
+                try? await Task.sleep(for: .seconds(2.5))
+                self.sample(to: nil)
+            }
+            self?.endLesson()
+        }
+    }
+
+    func endLesson() {
+        guard learning else { return }
+        sample(to: nil)
+        learning = false
+        prompt = ""
+        countSamples()
+    }
+
+    func deleteSamples() {
+        try? FileManager.default.removeItem(at: Self.samplesURL)
+        countSamples()
+        note("USUNIĘTE nagrania do nauki")
+    }
+
+    private func sample(to url: URL?) {
+        lock.lock()
+        sampleFile = nil   // zamyka poprzedni plik
+        sampleURL = url
+        lock.unlock()
+    }
+
+    private func countSamples() {
+        for l in Self.lessons {
+            samples[l.folder] = (try? FileManager.default.contentsOfDirectory(atPath: Self.samplesURL.appendingPathComponent(l.folder).path).count) ?? 0
+        }
+    }
+
+    func clearLog() {
+        try? FileManager.default.removeItem(at: logURL)
+        log = []
     }
 
     // MARK: Mowa
@@ -440,7 +543,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
         let age = now.timeIntervalSince(taskStart)
         // Nowe rozpoznawanie tylko w ciszy, żeby nie przeciąć hasła w połowie.
-        if !speaking, pending == nil, task == nil || age > 90 || (age > 50 && now.timeIntervalSince(heardAt) > 1.5) { newTask() }
+        // Gdy coś usłyszał, tekst znika po 1,5 s ciszy, a przy ciągłej rozmowie najpóźniej po minucie.
+        let quiet = now.timeIntervalSince(heardAt)
+        if !speaking, !learning, pending == nil {
+            if task == nil { newTask() }
+            else if (lastText != 0 && quiet > 1.5) || age > 60 || (age > 20 && quiet > 0.7) { newTask(keepTail: true) }
+        }
         speakDue()
         if now.timeIntervalSince(lastMinute) >= 60 {
             lastMinute = now
@@ -450,7 +558,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             lock.unlock()
             note("żyje, najgłośniej \(Int(loudest)) dB, \(input)")
         }
-        if now.timeIntervalSince(lastHello) >= 600, pending == nil, !speaking {
+        if now.timeIntervalSince(lastHello) >= 600, pending == nil, !speaking, !learning {
             lastHello = now
             say("Słucham")
         }
