@@ -54,7 +54,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var minutePeak: Float = -120
     private var lastBuffer = Date()
     private var lastSound = Date()
-    private var recent: [AVAudioPCMBuffer] = []   // ostatnie 1,5 s dźwięku, tylko w pamięci
+    private var tail: [AVAudioPCMBuffer] = []   // ostatnie 1,5 s dźwięku, tylko w pamięci
     private var sampleURL: URL?
     private var sampleFile: AVAudioFile?
 
@@ -183,9 +183,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             }
             try? sampleFile?.write(from: buffer)
         } else if let copy = Self.copy(buffer) {
-            recent.append(copy)
-            var kept = recent.reduce(0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
-            while kept > 1.5, let first = recent.first { kept -= Double(first.frameLength) / first.format.sampleRate; recent.removeFirst() }
+            tail.append(copy)
+            var kept = tail.reduce(0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+            while kept > 1.5, let first = tail.first { kept -= Double(first.frameLength) / first.format.sampleRate; tail.removeFirst() }
         }
         lock.unlock()
         current?.append(buffer)
@@ -217,8 +217,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         r.contextualStrings = ["zapisz serię", "cofnij serię", "Pager, przypomnij", "ciężar", "OHP", "podchwyt", "młotkowe"] + Plan.all.map(\.name)
         lock.lock()
-        if keepTail { recent.forEach(r.append) }
-        recent = []
+        if keepTail { tail.forEach(r.append) }
+        tail = []
         request = r
         lock.unlock()
         taskStart = Date()
@@ -422,6 +422,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func endLesson() {
         guard learning else { return }
+        lesson?.cancel()
         sample(to: nil)
         learning = false
         prompt = ""
