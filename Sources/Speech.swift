@@ -51,7 +51,7 @@ final class Speech {
 
     /// Obcina ciszę z brzegów, wyrównuje głośność i zostawia krótką przerwę po zdaniu.
     static func wav(_ x: [Float], rate: Int) -> (wav: Data, seconds: Double)? {
-        guard rate > 0, let a = x.firstIndex(where: { abs($0) > 0.01 }), let b = x.lastIndex(where: { abs($0) > 0.01 }) else { return nil }
+        guard rate > 0, let a = x.firstIndex(where: { abs($0) > 0.01 }), let b = x.lastIndex(where: { abs($0) > 0.003 }) else { return nil }
         let part = x[max(0, a - rate / 30)...min(x.count - 1, b + rate / 15)]
         let rms = (part.reduce(0) { $0 + $1 * $1 } / Float(part.count)).squareRoot(), top = part.reduce(0) { max($0, abs($1)) }
         guard rms.isFinite, rms > 0 else { return nil }
