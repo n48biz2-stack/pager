@@ -84,6 +84,24 @@ r("pamiętać o psie o 18", d(29, 18), "pamiętać o psie")
 r("o 8 wieczorem suplementy", d(29, 20), "suplementy")
 r("kupić mleko", nil)
 
+check("liczba", Phrases.words(141), "sto czterdzieści jeden")
+check("tysiące", Phrases.words(2312), "dwa tysiące trzysta dwanaście")
+check("waga", Phrases.weight(52.5), "pięćdziesiąt dwa i pół")
+check("waga 1,25", Phrases.weight(1.25), "jeden i ćwierć")
+check("waga 22,75", Phrases.weight(22.75), "dwadzieścia dwa przecinek siedemdziesiąt pięć")
+check("seria", Phrases.set("Przysiad", kg: 122.5, reps: 5), "Przysiad, sto dwadzieścia dwa i pół na pięć.")
+check("bez ciężaru", Phrases.set("Tył szyi", kg: 0, reps: 25), "Tył szyi, bez ciężaru na dwadzieścia pięć.")
+check("która seria", Phrases.series(3), "Seria trzecia.")
+check("godzina", Phrases.spoken("jutro o 9:00"), "Jutro o dziewiątej.")
+check("godzina z minutami", Phrases.spoken("o 17:05"), "O siedemnastej zero pięć.")
+check("treść", Phrases.spoken("kupić 2 kiwi i 1,5 l wody"), "Kupić dwa kiwi i jeden i pół l wody.")
+check("cofnięte", Phrases.spoken("Wiosłowanie, 92,5 na 7"), "Wiosłowanie, dziewięćdziesiąt dwa i pół na siedem.")
+check("bez cyfr na stałe", Phrases.fixed.contains { $0.contains { $0.isNumber } }, false)
+for k in Phrases.Kind.allCases where Phrases.all[k]!.count > 1 {
+    var before = Phrases.pick(k)
+    for _ in 0..<30 { let now = Phrases.pick(k); check("bez powtórki \(k)", now == before, false); before = now }
+}
+
 check("wysyłka: tylko serie", Export.json([
     "2026-12-29 17:59:05 23 ciężar 65 na pięć",
     "2026-12-29 18:20:00 | ? | zadzwoń do mamy 500 600",

@@ -3,3 +3,4 @@ Payload/
 *.xcodeproj
 *.ipa
 Info.plist
+Libs/

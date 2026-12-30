@@ -45,12 +45,13 @@ struct ContentView: View {
                 }
                 Section {
                     Picker("Głos", selection: $l.voiceID) {
-                        Text("Najlepszy dostępny").tag("")
+                        Text("Pager").tag(Listener.own)
+                        Text("Najlepszy systemowy").tag("")
                         ForEach(l.voices, id: \.identifier) { Text(Listener.label($0)).tag($0.identifier) }
                     }
                     Button("Posłuchaj") { l.sample() }
                 } header: { Text("Głos") } footer: {
-                    Text("Lepsze głosy pobierzesz w Ustawieniach iPhone’a, w Dostępności, przy głosach do czytania treści.")
+                    Text("Głos „Pager” działa w telefonie bez internetu. Silnik Supertonic 3 (licencja OpenRAIL-M).")
                 }
                 SyncSection(sync: l.sync)
                 Section {

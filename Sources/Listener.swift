@@ -24,6 +24,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private let remindersURL = Listener.docs.appendingPathComponent("przypomnienia.json")
     private let session = AVAudioSession.sharedInstance()
     private let synth = AVSpeechSynthesizer()
+    private let pager = Voice()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "pl-PL"))
     private var engine = AVAudioEngine()
     private var task: SFSpeechRecognitionTask?
@@ -61,6 +62,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     override init() {
         super.init()
         synth.delegate = self
+        pager.note = { [weak self] in self?.note($0) }
+        pager.started = { [weak self] in self?.speakingSince = Date() }
+        pager.done = { [weak self] in self?.spoken() }
+        pager.failed = { [weak self] in self?.systemSay($0) }
+        pager.load()
         sync.note = { [weak self] in self?.note($0) }
         loadVoices()
         countSamples()
@@ -103,7 +109,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         restart("start")
-        say("Słucham")
+        say(.start)
     }
 
     func stop() {
@@ -113,6 +119,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         startedAt = nil
         timer?.invalidate()
         timer = nil
+        pager.stop()
         synth.stopSpeaking(at: .immediate)
         speaking = false
         endTask()
@@ -272,7 +279,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if text.isEmpty {
             guard Date().timeIntervalSince(pendingSince) > 8 else { return }
             pending = nil
-            say(command == .set ? "Nie usłyszałem serii" : "Nie usłyszałem przypomnienia")
+            say(command == .set ? .noSet : .noReminder)
             return
         }
         // Gdy wpis jest jeszcze niepełny, czekamy dłużej: ktoś się zastanawia nad liczbą.
@@ -310,7 +317,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func save(_ entry: SetEntry?, _ text: String) {
         guard let entry, let e = Plan.find(entry.id) else {
             note("NIEROZPOZNANA seria (treści nie zapisuję)")
-            say("Nie rozumiem serii. Powiedz nazwę, ciężar, na ile razy.")
+            say(.badSet)
             return
         }
         let amount = "\(Parser.show(entry.kg)) x \(entry.reps)"
@@ -321,18 +328,17 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n)")
-        let weight = entry.kg == 0 ? "bez ciężaru" : Parser.show(entry.kg)
-        say("\(e.name), \(weight) na \(entry.reps). Seria \(n).")
+        say(.saved, [(Phrases.set(e.name, kg: entry.kg, reps: entry.reps), true), (Phrases.series(n), true)])
     }
 
     func undo() {
-        guard let line = saved.last else { say("Nie ma czego cofnąć"); return }
+        guard let line = saved.last else { say(.nothing); return }
         saved.removeLast()
         try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         note("COFNIĘTE: \(line)")
         sync.changed()
         let p = parts(line)
-        say("Cofnięte. " + (p.count == 4 ? "\(p[2]), \(p[3].replacingOccurrences(of: " x ", with: " na "))" : ""))
+        say(.undone, p.count == 4 ? [(Phrases.spoken("\(p[2]), \(p[3].replacingOccurrences(of: " x ", with: " na "))"), true)] : [])
     }
 
     /// Dzisiejsze serie do wklejenia w czacie.
@@ -346,7 +352,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func remind(_ entry: ReminderEntry?, _ text: String) {
         guard let entry else {
             note("PRZYPOMNIENIE bez godziny (treści nie zapisuję)")
-            say("Nie usłyszałem godziny. Powiedz: pager, przypomnij o siedemnastej, i co.")
+            say(.noTime)
             return
         }
         let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text)
@@ -364,7 +370,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         f.dateFormat = "HH:mm"
         let when = (Calendar.current.isDateInToday(r.date) ? "o " : "jutro o ") + f.string(from: r.date)
         note("PRZYPOMNIENIE \(when): \(r.text)")
-        say("Przypomnę \(when): \(r.text)")
+        say(.willRemind, [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)])
     }
 
     func remove(_ r: Reminder) {
@@ -384,7 +390,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         reminders.removeFirst()
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
-        say("Przypomnienie: \(r.text)")
+        say(.remind, [(Phrases.spoken(r.text), false)])
     }
 
     // MARK: Nauka hasła. Nagrywa tylko po stuknięciu, do folderu „nagrania".
@@ -455,11 +461,21 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Mowa
 
-    private func say(_ text: String) {
+    private func say(_ kind: Phrases.Kind, _ more: [(text: String, keep: Bool)] = []) {
         guard running else { return }
+        say([(text: Phrases.pick(kind), keep: true)] + more)
+    }
+
+    private func say(_ sentences: [(text: String, keep: Bool)]) {
         speaking = true
         speakingSince = Date()
         endTask()
+        synth.stopSpeaking(at: .immediate)
+        if voiceID == Self.own, pager.ready { pager.say(sentences) } else { pager.stop(); systemSay(sentences.map(\.text).joined(separator: " ")) }
+    }
+
+    private func systemSay(_ text: String) {
+        speakingSince = Date()
         let u = AVSpeechUtterance(string: text)
         u.voice = voice()
         synth.speak(u)
@@ -467,9 +483,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Głos
 
+    static let own = "pager"
     @Published var voices: [AVSpeechSynthesisVoice] = []
-    @Published var voiceID = UserDefaults.standard.string(forKey: "glos") ?? "" {
-        didSet { UserDefaults.standard.set(voiceID, forKey: "glos") }
+    @Published var voiceID = UserDefaults.standard.string(forKey: "glos2") ?? Listener.own {
+        didSet { UserDefaults.standard.set(voiceID, forKey: "glos2") }
     }
 
     func loadVoices() {
@@ -486,18 +503,15 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func sample() {
-        let text = "Przysiad, 120 na 5. Seria druga."
-        if running { say(text); return }
-        try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
-        try? session.setActive(true)
-        let u = AVSpeechUtterance(string: text)
-        u.voice = voice()
-        synth.stopSpeaking(at: .immediate)
-        synth.speak(u)
+        if !running {
+            try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+            try? session.setActive(true)
+        }
+        say(Phrases.sample.map { (text: $0, keep: true) })
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { spoken() }
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { spoken() }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {}
     private func spoken() {
         DispatchQueue.main.async {
             self.speaking = false
@@ -521,6 +535,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         // Po zerwaniu dźwięku system nie zawsze zgłasza koniec mówienia, a wtedy aplikacja zostałaby głucha.
         if speaking, now.timeIntervalSince(speakingSince) > 20 {
             note("mowa utknęła, wracam do słuchania")
+            pager.stop()
             synth.stopSpeaking(at: .immediate)
             speaking = false
         }
@@ -561,7 +576,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         if now.timeIntervalSince(lastHello) >= 600, pending == nil, !speaking, !learning {
             lastHello = now
-            say("Słucham")
+            say(.alive)
         }
     }
 

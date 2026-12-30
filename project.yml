@@ -6,17 +6,28 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.5"
+    CURRENT_PROJECT_VERSION: "5"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   Pager:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - path: Libs/glos
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: Libs/sherpa-onnx.xcframework
+        embed: false
+      - framework: Libs/onnxruntime.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pl.nb.pager
+        SWIFT_OBJC_BRIDGING_HEADER: Pager-Bridging.h
+        OTHER_LDFLAGS: -lc++
     info:
       path: Info.plist
       properties:
