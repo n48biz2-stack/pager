@@ -31,7 +31,9 @@ final class Speech {
     deinit { SherpaOnnxDestroyOfflineTts(tts) }
 
     /// Zwraca WAV i długość w sekundach.
-    func make(_ text: String) -> (wav: Data, seconds: Double)? {
+    func make(_ sentence: String) -> (wav: Data, seconds: Double)? {
+        // Model zna „ś" jako „s" i osobną kreskę. Bez tego rozkładu biblioteka gubi polskie litery i głos brzmi obco.
+        let text = sentence.decomposedStringWithCompatibilityMapping
         var g = SherpaOnnxGenerationConfig()
         g.silence_scale = 0.2
         g.speed = 1

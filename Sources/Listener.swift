@@ -328,7 +328,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n)")
-        say(.saved, [(Phrases.set(e.name, kg: entry.kg, reps: entry.reps), true), (Phrases.series(n), true)])
+        say(.saved, [(Phrases.set(e.name, kg: entry.kg, reps: entry.reps) + " " + Phrases.series(n), true)])
     }
 
     func undo() {

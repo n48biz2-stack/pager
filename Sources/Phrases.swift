@@ -18,10 +18,10 @@ enum Phrases {
         .willRemind: ["Jasne, przypomnę.", "Okej, dam znać."],
         .remind: ["Hej, przypominam.", "Hej, mała przypominajka."],
     ]
-    static let sample = ["Okej, mam to.", "Przysiad, sto dwadzieścia na pięć.", "Seria druga."]
+    static let sample = ["Okej, mam to.", "Przysiad, sto dwadzieścia na pięć. Seria druga."]
 
     /// Wszystko, co da się przygotować z góry, żeby odpowiedź padała od razu.
-    static var fixed: [String] { Kind.allCases.flatMap { all[$0]! } + sample + (1...6).map(series) }
+    static var fixed: [String] { Kind.allCases.flatMap { all[$0]! } + sample }
 
     private static var last: [Kind: Int] = [:]
     static func pick(_ k: Kind) -> String {

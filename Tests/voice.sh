@@ -9,5 +9,7 @@ swiftc -O -sdk "$sdk" -target "$(uname -m)-apple-ios17.0-simulator" Sources/Spee
 phone=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
 xcrun simctl boot "$phone"
 xcrun simctl bootstatus "$phone" -b > /dev/null
-xcrun simctl spawn "$phone" /tmp/glos "$PWD/Libs/glos"
+mkdir -p Libs/tmp/proba
+xcrun simctl spawn "$phone" /tmp/glos "$PWD/Libs/glos" "$PWD/Libs/tmp/proba"
+for i in 0 1 2; do afconvert -f m4af -d aac@24000 -b 32000 -c 1 "Libs/tmp/proba/proba$i.wav" "Libs/tmp/proba/$i.m4a"; echo "PROBA$i $(base64 -i "Libs/tmp/proba/$i.m4a" | tr -d '\n')"; done
 xcrun simctl shutdown "$phone"
