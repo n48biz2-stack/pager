@@ -16,7 +16,7 @@ struct ReminderEntry: Equatable { let date: Date; let text: String }
 /// Czego zabrakło w serii, żeby dopytać tylko o to.
 enum Missing: String, Equatable { case name = "ćwiczenie", reps = "powtórzenia", numbers = "ciężar i powtórzenia", all = "wszystko" }
 
-enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij" }
+enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij", ask = "pager" }
 
 enum Plan {
     static let order = ["ua", "la", "ub", "lb"]
@@ -142,7 +142,7 @@ enum Parser {
     static func command(in text: String) -> (Command, String)? {
         let raw = Array(text), low = fold(text)
         var found: (Command, Int, Int)?
-        for c in Command.allCases {
+        for c in Command.allCases where c != .ask {
             let p = Array(c.rawValue)
             guard low.count >= p.count else { continue }
             for i in stride(from: low.count - p.count, through: 0, by: -1) where Array(low[i..<(i + p.count)]) == p {
@@ -152,7 +152,7 @@ enum Parser {
                 break
             }
         }
-        guard let f = found else { return nil }
+        guard let f = found else { return question(raw, low) }
         var i = f.2
         while i < raw.count, !raw[i].isWhitespace { i += 1 }
         var rest = String(raw[min(i, raw.count)...]).trimmingCharacters(in: .whitespaces)
@@ -163,10 +163,27 @@ enum Parser {
         return (f.0, rest)
     }
 
+    /// Samo imię i to, co po nim, to pytanie do Bielika.
+    private static func question(_ raw: [Character], _ low: [Character]) -> (Command, String)? {
+        var i = low.count
+        while i > 0 {
+            while i > 0, !low[i - 1].isLetter { i -= 1 }
+            let end = i
+            while i > 0, low[i - 1].isLetter { i -= 1 }
+            if end > i, isName(String(low[i..<end])) {
+                return (.ask, String(raw[min(end, raw.count)...]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?")))
+            }
+        }
+        return nil
+    }
+
     /// „Pager" bywa zapisywane różnie, zależnie od wymowy.
     private static func calledByName(_ before: ArraySlice<Character>) -> Bool {
-        let word = String(before.reversed().drop { !$0.isLetter }.prefix { $0.isLetter }.reversed())
-        return ["pager", "pagier", "pejdz", "pejg", "pejdg", "pejer", "padzer", "pedzer", "peger"].contains { word.hasPrefix($0) }
+        isName(String(before.reversed().drop { !$0.isLetter }.prefix { $0.isLetter }.reversed()))
+    }
+
+    private static func isName(_ word: String) -> Bool {
+        ["pager", "pagier", "pejdz", "pejg", "pejdg", "pejer", "padzer", "pedzer", "peger"].contains { word.hasPrefix($0) }
     }
 
     static func tokens(_ s: String) -> [Token] {

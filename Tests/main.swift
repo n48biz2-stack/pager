@@ -136,6 +136,29 @@ for k in Phrases.Kind.allCases where Phrases.all[k]!.count > 1 {
     for _ in 0..<30 { let now = Phrases.pick(k); check("bez powtórki \(k)", now == before, false); before = now }
 }
 
+c("Pager, ile ostatnio zrobiłem na skosie?", .ask, "ile ostatnio zrobiłem na skosie")
+c("Pejdżer co myślisz o ostatniej serii", .ask, "co myślisz o ostatniej serii")
+c("Pager", .ask, "")
+c("Pager zapisz serię przysiad 120 na 5", .set, "przysiad 120 na 5")
+
+let log = ["2026-12-30 18:00:00 | la1 | Przysiad | 120 x 5", "2026-12-30 18:05:00 | la1 | Przysiad | 120 x 6", "2027-01-04 18:00:00 | ua1 | Wyciskanie na skosie | 92,5 x 5"]
+func plan(_ q: String, _ day: Date) -> String {
+    switch Talk.plan(q, lines: log, preference: ["ua", "la", "ub", "lb"], now: day, calendar: cal) {
+    case .say(let s): return "MÓWI " + s
+    case .model(let p, let f, let b): return (f ?? "ROZMOWA") + " || " + b + (p.contains(q) ? "" : " BRAK PYTANIA")
+    }
+}
+check("skos", plan("ile ostatnio na skosie", d(30, 20)), "Skos 2 dni temu: 90 kg na 6. || Skos, 2 dni temu: 90 kg na 6.")
+check("skos dwa razy", plan("czy na skosie idę do przodu", cal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 12))!), "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5. || Skos, wczoraj: 92,5 kg na 5.")
+check("przysiad", plan("ile zrobiłem dziś w przysiadzie", d(30, 20)), "Przysiad dziś: 120 kg na 6. || Przysiad, dziś: 120 kg na 6.")
+check("brak danych", plan("ile ostatnio w martwym ciągu", d(30, 20)), "MÓWI Martwy ciąg? Nie mam jeszcze żadnej serii.")
+check("dziś", plan("ile dziś zrobiłem serii", d(30, 20)), "MÓWI Dziś masz tak. Przysiad: 120 kg na 6.")
+check("rozmowa", plan("nie chce mi się", d(30, 20)), "ROZMOWA || ")
+check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
+check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
+check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)
+check("zmyślone", Talk.honest("Ostatnio 95 kilo.", facts: "Skos wczoraj: 92,5 kg na 5."), false)
+
 check("wysyłka: tylko serie", Export.json([
     "2026-12-29 17:59:05 23 ciężar 65 na pięć",
     "2026-12-29 18:20:00 | ? | zadzwoń do mamy 500 600",

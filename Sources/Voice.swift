@@ -134,7 +134,7 @@ final class Voice: NSObject, AVAudioPlayerDelegate {
         for f in files.sorted(by: { age($0) < age($1) }).prefix(files.count - 200) { try? FileManager.default.removeItem(at: f) }
     }
 
-    private static func memory() -> Int {
+    static func memory() -> Int {
         var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let r = withUnsafeMutablePointer(to: &info) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
         return r == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0

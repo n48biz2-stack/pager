@@ -22,6 +22,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     let setsURL = Listener.docs.appendingPathComponent("serie.txt")
 
     let sync = Sync()
+    let brain = Brain()
     private let remindersURL = Listener.docs.appendingPathComponent("przypomnienia.json")
     private let session = AVAudioSession.sharedInstance()
     private let synth = AVSpeechSynthesizer()
@@ -36,6 +37,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     // Dopytywanie: przez kilka sekund po pytaniu odpowiedź nie wymaga hasła.
     private var asking: (before: String, round: Int, until: Date)?
     private var answering = false
+    // Pytanie do Bielika: `thinking` trwa, dopóki nie ma odpowiedzi, `reply` czeka na koniec „chwila".
+    private var thinking = false
+    private var reply: [String]?
+    private var questionID = 0
+    private var wantsQuestion: Date?     // po „Pager… słucham cię" następne zdanie jest pytaniem
+    @Published var lastAnswer = ""       // tylko na ekranie i tylko w pamięci
     private var heardAt = Date()
     private var lastText = 0             // tylko skrót tekstu, żeby poznać, że coś się zmieniło
     @Published var learning = false
@@ -72,6 +79,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         pager.failed = { [weak self] in self?.systemSay($0) }
         pager.load()
         sync.note = { [weak self] in self?.note($0) }
+        brain.note = { [weak self] in self?.note($0) }
         loadVoices()
         countSamples()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -128,6 +136,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         speaking = false
         asking = nil
         answering = false
+        dropQuestion()
+        lastAnswer = ""
         missed = ""
         endTask()
         engine.stop()
@@ -165,7 +175,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             failures = 0
             updateInput()
             note("SŁUCHA (\(why)): \(input), \(Int(format.sampleRate)) Hz")
-            if !speaking, !learning { newTask() }
+            if !speaking, !learning, !thinking { newTask() }
         } catch {
             // Najpierw szybkie próby: przełączenie dźwięku trwa zwykle ułamek sekundy.
             failures += 1
@@ -229,7 +239,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.shouldReportPartialResults = true
         r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        r.contextualStrings = ["zapisz serię", "cofnij serię", "Pager, przypomnij", "OHP"] + Plan.hints
+        r.contextualStrings = ["zapisz serię", "cofnij serię", "Pager, przypomnij", "Pager, ile ostatnio", "OHP"] + Plan.hints
         lock.lock()
         if keepTail { tail.forEach(r.append) }
         tail = []
@@ -265,7 +275,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let command = Parser.command(in: text)
         if command != nil, answering || asking != nil { asking = nil; answering = false; pending = nil }
         if command == nil, let a = asking, !answering, Date() < a.until, !text.isEmpty { answering = true }
-        guard let found = command ?? (answering ? (.set, text) : nil) else { return }
+        if command != nil { wantsQuestion = nil }
+        let free = command == nil && !answering && !text.isEmpty && (wantsQuestion.map { Date() < $0 } ?? false || (pending?.0 == .ask && wantsQuestion != nil))
+        guard let found = command ?? (answering ? (.set, text) : free ? (.ask, text) : nil) else { return }
         heard = found.1   // na ekran idzie tylko to, co padło po haśle
         if pending == nil {
             pendingSince = Date()
@@ -284,6 +296,20 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             guard quiet > 1 else { return }
             pending = nil
             undo()
+            return
+        }
+        if command == .ask {
+            if text.isEmpty {
+                guard quiet > 1.5 else { return }
+                pending = nil
+                wantsQuestion = .distantPast   // czas liczy się od końca „słucham cię"
+                say(.question)
+            } else {
+                guard quiet > 1.5 else { return }
+                pending = nil
+                wantsQuestion = nil
+                question(text)
+            }
             return
         }
         if text.isEmpty {
@@ -311,6 +337,55 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             pending = nil
             remind(entry, text)
         }
+    }
+
+    // MARK: Pytania do Bielika
+
+    /// Wołane głosem albo z ekranu. Treści pytania i odpowiedzi nie trafiają do dziennika.
+    func question(_ text: String) {
+        note("PYTANIE (treści nie zapisuję)")
+        switch Talk.plan(text, lines: saved, preference: preference(), now: Date()) {
+        case .say(let s):
+            tell(Talk.clean(s).isEmpty ? [s] : s.components(separatedBy: ". ").map { $0.hasSuffix(".") || $0.hasSuffix("?") ? $0 : $0 + "." })
+        case .model(let prompt, let facts, let fallback):
+            guard brain.isReady else {
+                if fallback.isEmpty { if running { say(.noBrain) }; lastAnswer = "Bielik nie jest jeszcze pobrany." } else { tell([fallback]) }
+                return
+            }
+            questionID += 1
+            let mine = questionID
+            lastAnswer = "Myślę…"
+            if running { thinking = true; reply = nil; say(.think) }
+            brain.answer(prompt, exact: facts != nil) { [weak self] said in
+                guard let self, mine == self.questionID else { return }
+                var out = said.map(Talk.clean) ?? []
+                if let facts, !out.isEmpty, !Talk.honest(out.joined(separator: " "), facts: facts) { self.note("Bielik podał liczbę spoza danych, biorę zapis"); out = [] }
+                if out.isEmpty { out = [fallback.isEmpty ? Phrases.pick(.dunno) : fallback] }
+                self.lastAnswer = out.joined(separator: " ")
+                guard self.running else { return }
+                self.reply = out
+                // „Chwila" jeszcze trwa: odpowiedź pójdzie po niej, w spoken().
+                if !self.speaking { self.deliver() }
+            }
+        }
+    }
+
+    private func tell(_ lines: [String]) {
+        lastAnswer = lines.joined(separator: " ")
+        if running { say(lines.map { (text: Phrases.spoken($0.replacingOccurrences(of: " kg", with: " kilo")), keep: false) }) }
+    }
+
+    private func deliver() {
+        guard let r = reply else { return }
+        dropQuestion()
+        tell(r)
+    }
+
+    private func dropQuestion() {
+        questionID += 1
+        thinking = false
+        reply = nil
+        wantsQuestion = nil
     }
 
     // MARK: Serie. Wiersz: data godzina | id | nazwa | kg x powtórzenia
@@ -413,7 +488,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Powiadomienie wysyła system, a tu dochodzi głos w słuchawce.
     private func speakDue() {
-        guard !speaking, !learning, pending == nil, asking == nil, let r = reminders.first, r.date <= Date() else { return }
+        guard !speaking, !learning, !thinking, pending == nil, asking == nil, let r = reminders.first, r.date <= Date() else { return }
         reminders.removeFirst()
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
@@ -437,6 +512,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         learning = true
         pending = nil
+        dropQuestion()
         asking = nil
         answering = false
         endTask()
@@ -544,6 +620,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func spoken() {
         DispatchQueue.main.async {
             self.speaking = false
+            if self.thinking {
+                if self.reply != nil { self.deliver() }
+                return   // Bielik jeszcze liczy, nasłuch wróci po odpowiedzi
+            }
+            if self.wantsQuestion != nil { self.wantsQuestion = Date().addingTimeInterval(8) }
             if self.asking != nil { self.asking?.until = Date().addingTimeInterval(8) }
             if self.running { self.newTask() }
         }
@@ -571,6 +652,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             asking = nil
         }
 
+        if thinking, !speaking, reply == nil, now.timeIntervalSince(speakingSince) > 25 {
+            note("Bielik nie odpowiedział na czas")
+            dropQuestion()
+            say(.dunno)
+        }
+
         if let at = retryAt {
             if now >= at { restart("ponowna próba") }
             return
@@ -592,10 +679,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         // Nowe rozpoznawanie tylko w ciszy, żeby nie przeciąć hasła w połowie.
         // Gdy coś usłyszał, tekst znika po 1,5 s ciszy, a przy ciągłej rozmowie najpóźniej po minucie.
         let quiet = now.timeIntervalSince(heardAt)
-        if !speaking, !learning, pending == nil {
+        if !speaking, !learning, !thinking, pending == nil {
             if task == nil { newTask() }
             else if (lastText != 0 && quiet > 1.5) || age > 60 || (age > 20 && quiet > 0.7) { newTask(keepTail: true) }
         }
+        if let w = wantsQuestion, w != .distantPast, now > w, pending == nil { wantsQuestion = nil }
         if let a = asking, !answering, !speaking, a.until != .distantPast, now > a.until { asking = nil; note("bez odpowiedzi, wracam do hasła") }
         speakDue()
         if now.timeIntervalSince(lastMinute) >= 60 {
@@ -606,7 +694,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             lock.unlock()
             note("żyje, najgłośniej \(Int(loudest)) dB, \(input)")
         }
-        if now.timeIntervalSince(lastHello) >= 600, pending == nil, asking == nil, !speaking, !learning {
+        if now.timeIntervalSince(lastHello) >= 600, pending == nil, asking == nil, !speaking, !learning, !thinking {
             lastHello = now
             say(.alive)
         }

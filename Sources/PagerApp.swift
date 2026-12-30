@@ -39,6 +39,7 @@ struct ContentView: View {
                     if !l.saved.isEmpty { Button("Cofnij ostatnią", role: .destructive) { l.undo() } }
                 }
                 .onChange(of: l.saved.count) { copied = false }
+                BrainSection(brain: l.brain)
                 Section("Przypomnienia") {
                     if l.reminders.isEmpty { Text("Powiedz: Pager, przypomnij o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
                     ForEach(l.reminders) { r in LabeledContent(r.text) { Text(r.date, format: .dateTime.day().month().hour().minute()) } }
@@ -79,6 +80,39 @@ struct ContentView: View {
             .navigationTitle("Pager")
             .onChange(of: phase) { if phase == .active { l.loadVoices() } }
         }
+    }
+}
+
+struct BrainSection: View {
+    @ObservedObject var brain: Brain
+    @EnvironmentObject var l: Listener
+    @State private var text = ""
+
+    var body: some View {
+        Section {
+            switch brain.state {
+            case .none: Button("Pobierz Bielika (1,7 GB, przez Wi-Fi)") { brain.download() }
+            case .downloading(let p):
+                ProgressView(value: p) { Text("Pobieram: \(Int(p * 100))%") }
+                Button("Przerwij", role: .destructive) { brain.cancel() }
+            case .failed(let why):
+                Text("Nie udało się: \(why)").foregroundStyle(.secondary)
+                Button("Spróbuj jeszcze raz") { brain.download() }
+            case .ready:
+                TextField("Zapytaj, np. ile ostatnio na skosie?", text: $text).onSubmit(send)
+                Button("Zapytaj", action: send).disabled(text.isEmpty)
+            }
+            if !l.lastAnswer.isEmpty { Text(l.lastAnswer) }
+            if brain.state == .ready { Button("Usuń Bielika", role: .destructive) { brain.delete() } }
+        } header: { Text("Bielik") } footer: {
+            Text("Powiedz: Pager, ile ostatnio na skosie? Działa w telefonie. Bielik 1.5B v3 od SpeakLeash, licencja Apache 2.0.")
+        }
+    }
+
+    private func send() {
+        guard !text.isEmpty else { return }
+        l.question(text)
+        text = ""
     }
 }
 

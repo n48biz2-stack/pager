@@ -15,9 +15,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: swiftc Sources/Parser.swift Sources/Phrases.swift Tests/main.swift -o /tmp/testy && /tmp/testy
+      - run: swiftc Sources/Parser.swift Sources/Phrases.swift Sources/Talk.swift Tests/main.swift -o /tmp/testy && /tmp/testy
       - run: bash Tests/libs.sh
       - run: bash Tests/voice.sh
+      - run: bash Tests/llama.sh
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: >
