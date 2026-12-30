@@ -28,6 +28,7 @@ struct ContentView: View {
                         LabeledContent("Słucha od") { Text(s, style: .relative) }
                     }
                     if !l.heard.isEmpty { Text(l.heard).foregroundStyle(.secondary).lineLimit(3) }
+                    if !l.missed.isEmpty { LabeledContent("Nie zrozumiałem", value: l.missed) }
                 }
                 Section("Zapisane serie") {
                     if l.saved.isEmpty { Text("Powiedz: zapisz serię, przysiad, 120 na 5").foregroundStyle(.secondary) }

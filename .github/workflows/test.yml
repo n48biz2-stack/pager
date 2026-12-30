@@ -1,0 +1,8 @@
+name: testy
+on: { push: { branches: [main, test] } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc Sources/Parser.swift Sources/Phrases.swift Tests/main.swift -o /tmp/testy && /tmp/testy

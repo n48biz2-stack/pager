@@ -13,6 +13,9 @@ struct Exercise {
 struct SetEntry: Equatable { let id: String; let kg: Double; let reps: Int }
 struct ReminderEntry: Equatable { let date: Date; let text: String }
 
+/// Czego zabrakło w serii, żeby dopytać tylko o to.
+enum Missing: String, Equatable { case name = "ćwiczenie", reps = "powtórzenia", numbers = "ciężar i powtórzenia", all = "wszystko" }
+
 enum Command: String, CaseIterable { case set = "zapisz seri", undo = "cofnij seri", remind = "przypomnij" }
 
 enum Plan {
@@ -63,10 +66,57 @@ enum Plan {
         return (0..<4).map { order[(from + $0) % 4] }
     }
 
+    /// Nazwy tak, jak się je mówi na siłowni.
+    static let short: [String: String] = [
+        "ua1": "Skos", "ua2": "Wiosło", "ua3": "Rozpiętki", "ua4": "Podchwyt", "ua5": "Wznosy bokiem", "ua6": "Młotkowe", "ua7": "Triceps nad głową", "ua8": "Biceps",
+        "la3": "Brzuch", "la4": "Wspięcia", "la5": "Prostowanie nogi", "la7": "Przywodzenie", "ub1": "Wyciskanie", "ub2": "Ściąganie", "ub3": "Rozpiętki",
+        "ub5": "Wyciskanie nad głowę", "ub8": "Triceps", "ub9": "Modlitewnik", "lb1": "Martwy ciąg", "lb2": "Suwnica", "lb3": "Palce do drążka", "lb4": "Wspięcia",
+        "lb5": "Uginanie nogi", "lb7": "Odwodzenie",
+    ]
+    static func spoken(_ e: Exercise) -> String { short[e.id] ?? e.name }
+
+    /// Podpowiedzi dla rozpoznawania mowy.
+    static var hints: [String] {
+        Array(Set(all.map(\.name) + all.map(spoken) + ["młotkowanie", "młotki", "młotkowanie 100 na 5", "wiosło 90 na 7", "przysiad 120 na 5", "na ile razy"])).sorted()
+    }
+
     static func match(_ words: [String], preference: [String]) -> Exercise? {
+        find(preference) { stem in words.contains { $0.hasPrefix(stem) } } ?? {
+            // Rozpoznawanie przekręca rzadkie słowa („motkowanie", „młot kowanie"), więc dopiero teraz porównujemy brzmienie.
+            let plain = words.filter { w in !w.contains { $0.isNumber } }
+            let heard = (plain + zip(plain, plain.dropFirst()).map { $0 + $1 }).map(sound)
+            return find(preference) { stem in let s = sound(stem); return heard.contains { near(s, $0) } }
+        }()
+    }
+
+    static func sound(_ w: String) -> [Character] {
+        var s = w
+        for (a, b) in [("rz", "z"), ("sz", "s"), ("cz", "c"), ("ch", "h")] { s = s.replacingOccurrences(of: a, with: b) }
+        let map: [Character: Character] = ["w": "f", "d": "t", "b": "p", "g": "k", "z": "s", "y": "i", "u": "o"]
+        var out: [Character] = []
+        for c in s { let x = map[c] ?? c; if out.last != x { out.append(x) } }
+        return out
+    }
+
+    /// Czy słowo zaczyna się prawie tak jak wzór: jedna różnica od pięciu głosek w górę, dwie od ośmiu.
+    static func near(_ stem: [Character], _ word: [Character]) -> Bool {
+        let allowed = stem.count >= 8 ? 2 : stem.count >= 5 ? 1 : 0
+        if allowed == 0 { return word.starts(with: stem) }
+        var row = Array(0...stem.count)
+        if row[stem.count] <= allowed { return true }
+        for c in word.prefix(stem.count + allowed) {
+            var next = [row[0] + 1]
+            for j in 1...stem.count { next.append(min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (stem[j - 1] == c ? 0 : 1))) }
+            row = next
+            if row[stem.count] <= allowed { return true }
+        }
+        return false
+    }
+
+    private static func find(_ preference: [String], _ has: (String) -> Bool) -> Exercise? {
         var best: (Exercise, Int, Int)?
         for e in all {
-            let hits = e.aliases.filter { a in a.allSatisfy { stem in words.contains { $0.hasPrefix(stem) } } }.map(\.count).max() ?? 0
+            let hits = e.aliases.filter { $0.allSatisfy(has) }.map(\.count).max() ?? 0
             guard hits > 0 else { continue }
             let rank = preference.firstIndex(of: e.workout) ?? 9
             if let b = best, hits < b.1 || (hits == b.1 && rank >= b.2) { continue }
@@ -142,10 +192,10 @@ enum Parser {
 
     // MARK: Liczby
 
-    private static let units = ["zero": 0, "jeden": 1, "jedna": 1, "jedno": 1, "raz": 1, "dwa": 2, "dwie": 2, "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6, "siedem": 7, "osiem": 8, "dziewiec": 9]
-    private static let teens = ["dziesiec": 10, "jedenascie": 11, "dwanascie": 12, "trzynascie": 13, "czternascie": 14, "pietnascie": 15, "szesnascie": 16, "siedemnascie": 17, "osiemnascie": 18, "dziewietnascie": 19]
+    private static let units = ["zero": 0, "jeden": 1, "jedna": 1, "jedno": 1, "raz": 1, "dwa": 2, "dwie": 2, "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6, "siedem": 7, "osiem": 8, "dziewiec": 9, "dwojke": 2, "trojke": 3, "czworke": 4, "piatke": 5, "szostke": 6, "siodemke": 7, "osemke": 8, "dziewiatke": 9]
+    private static let teens = ["dziesiec": 10, "jedenascie": 11, "dwanascie": 12, "trzynascie": 13, "czternascie": 14, "pietnascie": 15, "szesnascie": 16, "siedemnascie": 17, "osiemnascie": 18, "dziewietnascie": 19, "dziesiatke": 10]
     private static let tens = ["dwadziescia": 20, "trzydziesci": 30, "czterdziesci": 40, "piecdziesiat": 50, "szescdziesiat": 60, "siedemdziesiat": 70, "osiemdziesiat": 80, "dziewiecdziesiat": 90]
-    private static let hundreds = ["sto": 100, "dwiescie": 200, "trzysta": 300, "czterysta": 400, "piecset": 500]
+    private static let hundreds = ["sto": 100, "stu": 100, "setka": 100, "setke": 100, "stowka": 100, "stowke": 100, "dwiescie": 200, "trzysta": 300, "czterysta": 400, "piecset": 500]
 
     struct Num { let value: Double; let start: Int; let end: Int }
 
@@ -165,6 +215,8 @@ enum Parser {
             guard var n = v else { i += 1; continue }
             if j + 1 < t.count, t[j].norm == "i", t[j + 1].norm == "pol" { n += 0.5; j += 2 }
             else if j < t.count, t[j].norm == "1/2" { n += 0.5; j += 1 }
+            // „na pięć raz" to pięć powtórzeń, nie jedno.
+            if t[i].norm == "raz", out.last?.end == i { i = j; continue }
             out.append(Num(value: n, start: i, end: j))
             i = j
         }
@@ -174,7 +226,8 @@ enum Parser {
     // MARK: Seria
 
     /// Ćwiczenie z nazwy albo numeru, a gdy nie padło, to ostatnio robione.
-    static func set(_ text: String, preference: [String], recent: String?) -> SetEntry? {
+    /// `patient`: minęła dłuższa cisza, więc samo „105" to najpewniej „100 na 5" sklejone przez rozpoznawanie.
+    static func set(_ text: String, preference: [String], recent: String?, patient: Bool = false) -> SetEntry? {
         let t = tokens(text), nums = numbers(t)
         guard let last = nums.last else { return nil }
         let words = t.map(\.norm)
@@ -185,12 +238,29 @@ enum Parser {
         }
         guard let ex = e ?? recent.flatMap(Plan.find) else { return nil }
         let kg: Double
+        if patient, nums.count == 1, !ex.bodyweight, last.value > 100, last.value < 400, last.value == last.value.rounded(), (1...9).contains(Int(last.value) % 100) {
+            return SetEntry(id: ex.id, kg: Double(Int(last.value) / 100 * 100), reps: Int(last.value) % 100)
+        }
         if nums.count >= 2 { kg = nums[nums.count - 2].value }
         else if ex.bodyweight || words.contains("bez") { kg = 0 }
         else { return nil }
         let reps = Int(last.value)
         guard (0...500).contains(kg), (1...50).contains(reps) else { return nil }
         return SetEntry(id: ex.id, kg: kg, reps: reps)
+    }
+
+    static func missing(_ text: String, preference: [String], recent: String?) -> Missing {
+        let t = tokens(text), n = numbers(t).count
+        let named = Plan.match(t.map(\.norm), preference: preference) != nil || (n > 0 && recent != nil)
+        if named { return n == 0 ? .numbers : n == 1 ? .reps : .all }
+        return n >= 2 ? .name : .all
+    }
+
+    /// Odpowiedź na dopytanie: albo cała seria od nowa, albo tylko brakujący kawałek.
+    static func answer(_ text: String, to before: String, preference: [String], recent: String?, patient: Bool = false) -> SetEntry? {
+        let t = tokens(text)
+        if numbers(t).count >= 2, Plan.match(t.map(\.norm), preference: preference) != nil { return set(text, preference: preference, recent: nil, patient: patient) }
+        return set(before + " " + text, preference: preference, recent: recent, patient: patient)
     }
 
     static func show(_ x: Double) -> String {

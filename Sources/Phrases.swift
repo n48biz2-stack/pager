@@ -3,22 +3,26 @@ import Foundation
 /// Co Pager mówi. Każdy zwrot ma kilka wersji, losowanych tak, żeby ta sama nie padła dwa razy z rzędu.
 /// Zdania nie zdradzają płci mówiącego, a liczby są słowami, bo głos czyta je wtedy naturalnie.
 enum Phrases {
-    enum Kind: String, CaseIterable { case saved, start, alive, noSet, badSet, noReminder, noTime, nothing, undone, willRemind, remind }
+    enum Kind: String, CaseIterable { case saved, start, alive, noSet, again, which, reps, numbers, giveUp, noReminder, noTime, nothing, undone, willRemind, remind }
 
     static let all: [Kind: [String]] = [
         .saved: ["Okej, mam to.", "Jest, zapisane.", "Dobra, wpisane.", "Mam."],
         .start: ["Hej, jestem. Słucham.", "Okej, słucham."],
         .alive: ["Słucham.", "Dalej tu jestem.", "Jestem, słucham."],
-        .noSet: ["Hm, nie słyszę serii. Powiedz jeszcze raz.", "Coś mi umknęło. Powtórz serię."],
-        .badSet: ["Nie do końca rozumiem. Powiedz nazwę, ciężar i na ile razy.", "Hm, nie łapię. Nazwa, ciężar, na ile razy?"],
-        .noReminder: ["O czym przypomnieć? Powiedz jeszcze raz.", "Coś mi umknęło. Powtórz, o czym przypomnieć."],
-        .noTime: ["A o której? Powiedz całość jeszcze raz, z godziną.", "Brakuje mi godziny. Powtórz całość."],
+        .noSet: ["No, słucham cię.", "Dawaj, co to było?"],
+        .again: ["Czekaj, możesz powtórzyć?", "Sorki, powiesz jeszcze raz?"],
+        .which: ["Okej, a co to było za ćwiczenie?", "Dobra, a jakie ćwiczenie?"],
+        .reps: ["Okej, a na ile razy?", "Dobra, i ile razy poszło?"],
+        .numbers: ["Okej, i ile poszło?", "Dobra, a ile na ile?"],
+        .giveUp: ["Dobra, spróbujmy za chwilę jeszcze raz."],
+        .noReminder: ["Okej, a o czym mam przypomnieć?"],
+        .noTime: ["Jasne, tylko powiedz mi jeszcze raz, z godziną."],
         .nothing: ["Nie ma już czego cofnąć."],
         .undone: ["Okej, cofnięte.", "Dobra, usunięte."],
         .willRemind: ["Jasne, przypomnę.", "Okej, dam znać."],
         .remind: ["Hej, przypominam.", "Hej, mała przypominajka."],
     ]
-    static let sample = ["Okej, mam to.", "Przysiad, sto dwadzieścia na pięć. Seria druga."]
+    static let sample = ["Okej, mam to.", "Młotkowe, dwadzieścia na osiem.", "Okej, a na ile razy?"]
 
     /// Wszystko, co da się przygotować z góry, żeby odpowiedź padała od razu.
     static var fixed: [String] { Kind.allCases.flatMap { all[$0]! } + sample }
