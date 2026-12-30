@@ -70,8 +70,24 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var sampleURL: URL?
     private var sampleFile: AVAudioFile?
 
+    // Dla przycisku czynności: aplikacja może dopiero wstawać, gdy został wciśnięty.
+    static weak var current: Listener?
+    static var pressed = false
+
+    func press() {
+        guard running else { start(); return }
+        guard !learning, !thinking else { return }
+        pending = nil
+        asking = nil
+        answering = false
+        wantsQuestion = .distantPast   // czas liczy się od końca „słucham cię"
+        say(.question)
+    }
+
     override init() {
         super.init()
+        Self.current = self
+        if Self.pressed { Self.pressed = false; DispatchQueue.main.async { self.start() } }
         synth.delegate = self
         pager.note = { [weak self] in self?.note($0) }
         pager.started = { [weak self] in self?.speakingSince = Date() }
