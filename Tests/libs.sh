@@ -11,3 +11,6 @@ mv Libs/tmp/build-ios/sherpa-onnx.xcframework Libs/
 cp -R Libs/tmp/build-ios/ios-onnxruntime/1.17.1/onnxruntime.xcframework Libs/
 mv Libs/tmp/sherpa-onnx-supertonic-3-tts-int8-2026-05-11 Libs/glos
 ls Libs Libs/glos
+python3 -m venv Libs/tmp/py
+Libs/tmp/py/bin/pip install -q onnx
+Libs/tmp/py/bin/python Tests/strip.py Libs/glos/vocoder.int8.onnx
