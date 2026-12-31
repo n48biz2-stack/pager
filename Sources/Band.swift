@@ -105,12 +105,14 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
 
 struct BandSection: View {
     @ObservedObject var band: Band
+    @EnvironmentObject var l: Listener
     var body: some View {
         Section {
             Toggle("Połącz z opaską", isOn: $band.on)
             if band.on {
                 LabeledContent("Opaska", value: band.state)
                 LabeledContent("Stuknięcia", value: "\(band.taps)")
+                Toggle("Trening: stuknięcie zapisuje serię", isOn: Binding(get: { l.training }, set: { l.train($0) }))
                 HStack {
                     Button("Krótko") { band.buzz(.tap) }; Spacer()
                     Button("Dwa razy") { band.buzz(.double) }; Spacer()
@@ -118,7 +120,7 @@ struct BandSection: View {
                 }.buttonStyle(.borderless).disabled(!band.ready)
             }
         } header: { Text("Whoop") } footer: {
-            Text("Działa obok aplikacji Whoop, tylko z 5.0 i MG. Gdy Pager słucha, dwa stuknięcia w opaskę zastępują słowo „Pager”. Opaska wibruje przy przypomnieniu i po przerwie między seriami.")
+            Text("Działa obok aplikacji Whoop, tylko z 5.0 i MG. Powiedz „Pager, zaczynam trening”: dwa stuknięcia zapisują serię z sugestii, a kolejne dwa w ciągu 10 sekund ją cofają. Poza treningiem dwa stuknięcia zastępują słowo „Pager”, gdy słucha.")
         }
     }
 }

@@ -115,6 +115,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.sync.tick(self.saved)
+            self.checkRest()
         }
         saved = Self.lines(setsURL)
         syncGym()
@@ -157,8 +158,83 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         say(.start)
     }
 
+    // MARK: Trening z opaską
+
+    /// Ważny godzinę od ostatniej serii, żeby przypadkowe stuknięcie wieczorem niczego nie zapisało.
+    @Published private(set) var trainingUntil = UserDefaults.standard.object(forKey: "treningDo") as? Date { didSet { UserDefaults.standard.set(trainingUntil, forKey: "treningDo") } }
+    var training: Bool { trainingUntil.map { $0 > Date() } ?? false }
+    private var tapSaved: (line: String, at: Date)?
+
+    func train(_ on: Bool) {
+        trainingUntil = on ? Date().addingTimeInterval(3600) : nil
+        tapSaved = nil
+        if !on { endRest() }
+        note(on ? "TRENING: stuknięcie zapisuje serię" : "TRENING: koniec")
+        band.buzz(on ? .double : .long)
+    }
+
+    private var gymNow: GymNow { GymNow(gym, Vault.read("trening-widget", GymInbox.self) ?? GymInbox(), Date()) }
+    private func next() -> String? {
+        let n = gymNow
+        guard !n.finished, let r = n.row, let e = Plan.find(r.id) else { return nil }
+        return Phrases.set(Plan.spoken(e), kg: n.value.kg, reps: n.value.reps)
+    }
+
+    /// Zapisuje to, co widget pokazuje przy „Zapisz". Drugie takie stuknięcie w ciągu 10 sekund cofa.
+    private func tapSet() {
+        syncGym()
+        if let t = tapSaved, Date().timeIntervalSince(t.at) < 10, saved.last == t.line {
+            tapSaved = nil
+            endRest()
+            band.buzz(.long)
+            undo()
+            return
+        }
+        var n = gymNow
+        guard !n.finished, let r = n.row, let e = Plan.find(r.id) else {
+            band.buzz(.long)
+            if !speaking { tell(["Wszystkie serie zrobione."]) }
+            return
+        }
+        let v = n.value
+        n.act("save", "", 0, Date(), key: UUID().uuidString)
+        Vault.write("trening-widget", n.box)
+        syncGym()
+        guard let line = saved.last(where: { parts($0).count == 4 && parts($0)[1] == e.id }) else { return }
+        tapSaved = (line, Date())
+        band.buzz(.double)
+        startRest(e.id)
+        guard running, !speaking, !thinking, !learning else { return }
+        pending = nil
+        let after = gymNow.row?.id == e.id ? nil : next()
+        say(.saved, [(Phrases.set(Plan.spoken(e), kg: v.kg, reps: v.reps), true)] + (after.map { [("Następne. " + $0, true)] } ?? []))
+    }
+
+    /// Po przerwie wibruje opaska. Gdy system uśpił Pagera, zostaje zwykłe powiadomienie w telefonie.
+    private func startRest(_ id: String) {
+        endRest()
+        if training { trainingUntil = Date().addingTimeInterval(3600) }
+        guard let s = opis[id].flatMap({ BandWire.rest($0.rest) }) else { return }
+        restAt = Date().addingTimeInterval(s)
+        guard band.on else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "Przerwa minęła"
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "przerwa", content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: s + 4, repeats: false)))
+    }
+    private func endRest() {
+        restAt = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["przerwa"])
+    }
+    private func checkRest() {
+        guard let r = restAt, Date() >= r else { return }
+        // Po przebudzeniu z uśpienia jest już za późno na wibrację, bo powiadomienie zdążyło przyjść.
+        if Date().timeIntervalSince(r) < 4, band.ready { endRest(); band.buzz(.long) } else { restAt = nil }
+    }
+
     /// Dwa stuknięcia w opaskę znaczą to samo, co „Pager": następne zdanie jest do niego. Krótka wibracja mówi, że czeka.
     private func bandTap() {
+        if training { tapSet(); return }
         guard running, !leaving, !speaking, !thinking, !learning, pending == nil else { return }
         asking = nil
         answering = false
@@ -168,7 +244,6 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
-        restAt = nil
         lesson?.cancel()
         endLesson()
         running = false
@@ -352,7 +427,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             } else {
                 // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
                 var ready = false
-                if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
+                if Gym.mode(Parser.tokens(text).map(\.norm)) != nil { ready = true }
+                else if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
                 else if let s = lista.said(text, Date()) {
                     if case .add = s { guard quiet > 1.8 else { return } } else { ready = true }   // przy zapisywaniu często ktoś jeszcze dopowiada
                 }
@@ -396,6 +472,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Wołane głosem albo z ekranu. Treści pytania i odpowiedzi nie trafiają do dziennika.
     func question(_ text: String) {
         note("PYTANIE (treści nie zapisuję)")
+        if let on = Gym.mode(Parser.tokens(text).map(\.norm)) {
+            syncGym()
+            train(on)
+            tell(on ? ["Zaczynamy."] + (next().map { [$0] } ?? []) : ["Koniec treningu."])
+            return
+        }
         loadBoard()
         if let said = board.said(Parser.tokens(text).map(\.norm), Date()) {
             if case .mark(let ids, let on) = said { mark(ids, on) }
@@ -601,7 +683,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n)")
-        restAt = opis[e.id].flatMap { BandWire.rest($0.rest) }.map { Date().addingTimeInterval($0) }
+        startRest(e.id)
         say(.saved, [(Phrases.set(Plan.spoken(e), kg: entry.kg, reps: entry.reps), true)])
     }
 
@@ -673,7 +755,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         reminders.removeFirst()
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
-        band.buzz(.double)
+        // Termin ma trzy impulsy, zwykłe przypomnienie dwa.
+        band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double)
         say(.remind, [(Phrases.spoken(r.text), false)])
     }
 
@@ -870,7 +953,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if let w = wantsQuestion, w != .distantPast, now > w, pending == nil { wantsQuestion = nil }
         if let a = asking, !answering, !speaking, a.until != .distantPast, now > a.until { asking = nil; note("bez odpowiedzi, wracam do hasła") }
         speakDue()
-        if let r = restAt, now >= r { restAt = nil; band.buzz(.long) }
+        checkRest()
         if now.timeIntervalSince(lastMinute) >= 60 {
             lastMinute = now
             lock.lock()

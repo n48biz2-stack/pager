@@ -3,8 +3,8 @@ import Foundation
 /// Ramki opaski Whoop 5.0 i MG. Fakty o protokole opisali wearable5.0 (MIT), whoop-vault (MIT) i Goose, kod jest własny.
 /// Pager zna tylko dwa polecenia: przywitanie i wibrację. Ustawień, danych ani oprogramowania opaski nie rusza.
 enum BandWire {
-    enum Buzz { case tap, double, long
-        var effects: [UInt8] { switch self { case .tap: [14]; case .double: [47, 152, 47]; case .long: [47, 47, 152, 47, 47] } }
+    enum Buzz { case tap, double, triple, long
+        var effects: [UInt8] { switch self { case .tap: [14]; case .double: [47, 152, 47]; case .triple: [47, 152, 47, 152, 47]; case .long: [47, 47, 152, 47, 47] } }
     }
 
     static func hello(_ seq: UInt8) -> Data { frame(145, seq, [1]) }

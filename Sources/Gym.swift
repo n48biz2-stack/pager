@@ -79,6 +79,15 @@ struct GymInbox: Codable, Equatable {
     var list: Bool?   // zamiast ćwiczenia cała lista
 }
 
+extension Gym {
+    /// „Zaczynam trening" włącza zapisywanie serii stuknięciem w opaskę, „koniec treningu" wyłącza.
+    static func mode(_ w: [String]) -> Bool? {
+        guard w.count <= 6, w.contains(where: { $0.hasPrefix("trening") }), !w.contains(where: { ["kiedy", "ile", "co", "jaki", "czy", "jak", "nie"].contains($0) }) else { return nil }
+        if w.contains(where: { $0.hasPrefix("koniec") || $0.hasPrefix("koncz") || $0.hasPrefix("skoncz") || $0.hasPrefix("zakoncz") }) { return false }
+        return w.contains { $0.hasPrefix("zaczyn") || $0.hasPrefix("start") || $0.hasPrefix("rozpocz") } ? true : nil
+    }
+}
+
 /// To, co widać: stan z aplikacji i świeże wpisy z widgetu razem.
 struct GymNow {
     var gym: Gym, box: GymInbox
@@ -103,6 +112,8 @@ struct GymNow {
     func was(_ r: Gym.Row) -> Num? { before(r)?.best }
     var row: Gym.Row? { list.first { $0.id == box.pick } ?? list.first { (done($0)?.count ?? 0) < $0.sets } ?? list.last }
     var value: Num { box.draft ?? row.map { done($0)?.last ?? Gym.goal($0, today) } ?? Num(kg: 0, reps: 1) }
+    /// Czy jest jeszcze co zapisać, gdy nikt nie wybrał ćwiczenia ręcznie.
+    var finished: Bool { row.map { box.pick != $0.id && (done($0)?.count ?? 0) >= $0.sets } ?? true }
     var ready: Int { list.filter { done($0) != nil }.count }
 
     // MARK: Przyciski

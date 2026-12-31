@@ -245,6 +245,14 @@ check("opaska stuknięcie", BandWire.tap(Data(ev)), 513)
 ev[10] = 9
 check("opaska inne zdarzenie", BandWire.tap(Data(ev)), nil)
 check("opaska przerwa", [BandWire.rest("3–4 min"), BandWire.rest("90 s"), BandWire.rest("")], [180, 90, nil])
+check("trening start", Gym.mode(["zaczynam", "trening"]), true)
+check("trening koniec", Gym.mode(["koniec", "treningu"]), false)
+check("trening pytanie", Gym.mode(["kiedy", "zaczynam", "trening"]), nil)
+check("trening inne", Gym.mode(["zapisz", "trening", "w", "piatek"]), nil)
+var full = GymNow(Export.gym([], spec, taken: [], calendar: cal), GymInbox(), d(30, 12), cal)
+var rounds = 0
+while !full.finished, rounds < 200 { rounds += 1; full.act("save", "", 0, d(30, 12), key: "r\(rounds)") }
+check("trening stukaniem do końca", rounds, full.list.map(\.sets).reduce(0, +))
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)
