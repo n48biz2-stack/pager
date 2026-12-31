@@ -71,6 +71,7 @@ struct ContentView: View {
                 } header: { Text("Głos") } footer: {
                     Text("Głos „Pager” działa w telefonie bez internetu. Polski głos Piper „jarvis_wg_glos” (licencja MIT).")
                 }
+                BandSection(band: l.band)
                 SyncSection(sync: l.sync)
                 Section {
                     if l.learning {

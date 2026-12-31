@@ -27,6 +27,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     let sync = Sync()
     let brain = Brain()
+    let band = Band()
+    private var restAt: Date?            // koniec przerwy między seriami
     private let remindersURL = Listener.docs.appendingPathComponent("przypomnienia.json")
     private let session = AVAudioSession.sharedInstance()
     private let synth = AVSpeechSynthesizer()
@@ -104,6 +106,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         pager.load()
         sync.note = { [weak self] in self?.note($0) }
         brain.note = { [weak self] in self?.note($0) }
+        band.note = { [weak self] in self?.note($0) }
+        band.tapped = { [weak self] in self?.bandTap() }
+        band.open()
         loadVoices()
         countSamples()
         loadBoard()
@@ -152,7 +157,18 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         say(.start)
     }
 
+    /// Dwa stuknięcia w opaskę znaczą to samo, co „Pager": następne zdanie jest do niego. Krótka wibracja mówi, że czeka.
+    private func bandTap() {
+        guard running, !leaving, !speaking, !thinking, !learning, pending == nil else { return }
+        asking = nil
+        answering = false
+        band.buzz(.tap)
+        newTask()
+        wantsQuestion = Date().addingTimeInterval(8)
+    }
+
     func stop() {
+        restAt = nil
         lesson?.cancel()
         endLesson()
         running = false
@@ -585,6 +601,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n)")
+        restAt = opis[e.id].flatMap { BandWire.rest($0.rest) }.map { Date().addingTimeInterval($0) }
         say(.saved, [(Phrases.set(Plan.spoken(e), kg: entry.kg, reps: entry.reps), true)])
     }
 
@@ -656,6 +673,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         reminders.removeFirst()
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
+        band.buzz(.double)
         say(.remind, [(Phrases.spoken(r.text), false)])
     }
 
@@ -852,6 +870,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if let w = wantsQuestion, w != .distantPast, now > w, pending == nil { wantsQuestion = nil }
         if let a = asking, !answering, !speaking, a.until != .distantPast, now > a.until { asking = nil; note("bez odpowiedzi, wracam do hasła") }
         speakDue()
+        if let r = restAt, now >= r { restAt = nil; band.buzz(.long) }
         if now.timeIntervalSince(lastMinute) >= 60 {
             lastMinute = now
             lock.lock()

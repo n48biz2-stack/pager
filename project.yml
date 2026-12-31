@@ -39,10 +39,11 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, bluetooth-central]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: Pager odbiera stuknięcia w opaskę Whoop i nią wibruje.
         NSMicrophoneUsageDescription: Pager słucha hasła i zapisuje serie i przypomnienia.
         NSSpeechRecognitionUsageDescription: Pager zamienia mowę na tekst.
   Tablica:
