@@ -57,8 +57,8 @@ struct ContentView: View {
                 } header: { Text("Lista") } footer: { Text("Powiedz: Pager, zapisz, i co. Albo: Pager, nazwa, zrobione.") }
                 BrainSection(brain: l.brain)
                 Section("Przypomnienia") {
-                    if l.reminders.isEmpty { Text("Powiedz: Pager, przypomnij o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
-                    ForEach(l.reminders) { r in LabeledContent(r.text) { Text(r.date, format: .dateTime.day().month().hour().minute()) } }
+                    if l.reminders.isEmpty { Text("Powiedz: Pager, przypominaj codziennie o 17 o spacerze").foregroundStyle(.secondary) }
+                    ForEach(l.reminders) { r in LabeledContent(r.text) { if let d = r.days { Text(Repeat.say(d, [r.minute ?? 0])) } else { Text(r.date, format: .dateTime.day().month().hour().minute()) } } }
                         .onDelete { $0.map { l.reminders[$0] }.forEach(l.remove) }
                 }
                 Section {

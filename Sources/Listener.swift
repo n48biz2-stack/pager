@@ -5,7 +5,14 @@ import UserNotifications
 
 /// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "Pager, przypomnij", zapisuje i odpowiada głosem.
 /// Każde zdarzenie trafia do pliku pager-log.txt, żeby było widać, kiedy i dlaczego przestał słuchać.
-struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String; var pulses: Int? = nil }
+struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String; var pulses: Int? = nil
+    var days: [Int]? = nil, minute: Int? = nil   // tylko powtarzane: dni tygodnia i pora w minutach od północy
+    /// Powtarzane przechodzi na następny termin, zwykłe się kończy.
+    func next(_ now: Date) -> Reminder? {
+        guard let days, let minute, let d = Repeat.next(days, minute, after: now) else { return nil }
+        return Reminder(id: id, date: d, text: text, pulses: pulses, days: days, minute: minute)
+    }
+}
 
 final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var running = false
@@ -121,7 +128,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         saved = Self.lines(setsURL)
         syncGym()
         defer { loadLista() }   // po przypomnieniach, bo je dopisuje
-        if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { reminders = r.filter { $0.date > Date() } }
+        if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { let now = Date(); reminders = r.compactMap { $0.date > now ? $0 : $0.next(now) }.sorted { $0.date < $1.date } }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
@@ -148,6 +155,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private func begin() {
         brain.warm()
+        // Powtarzane, które minęły, gdy Pager nie słuchał, przypomniał już telefon.
+        let now = Date()
+        if reminders.contains(where: { $0.days != nil && $0.date <= now }) {
+            reminders = reminders.compactMap { $0.days != nil && $0.date <= now ? $0.next(now) : $0 }.sorted { $0.date < $1.date }
+            storeReminders()
+        }
         running = true
         startedAt = Date()
         lastMinute = Date()
@@ -176,8 +189,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard band.on else { return }
         let now = Date(), daily = board.daily(now, days: 3) { self.onWrist($0) }
         let terms = Set(lista.items.filter { i in i.date != nil && reminders.contains { $0.id == i.id && $0.date < i.date! } }.map(\.id))
-        band.plan(reminders.filter { $0.date > now }.map { r in
-                      let at = UInt32(r.date.timeIntervalSince1970)
+        let coming = reminders.flatMap { r in r.days.map { d in Repeat.upcoming(d, r.minute ?? 0, now).map { (r, $0) } } ?? (r.date > now ? [(r, r.date)] : []) }
+        band.plan(coming.map { r, date in
+                      let at = UInt32(date.timeIntervalSince1970)
                       return r.pulses.map { BandPlan.Want(at: at, pulses: $0) } ?? BandPlan.Want(at: at, term: terms.contains(r.id))
                   }
                   + daily.map { BandPlan.Want(at: UInt32($0.at.timeIntervalSince1970), term: false) })
@@ -462,7 +476,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
                 var ready = false
                 if Gym.mode(Parser.tokens(text).map(\.norm)) != nil { ready = true }
-                else if Parser.vibration(Parser.tokens(text)) != nil { guard quiet > 1.8 else { return } }
+                else if Parser.vibration(Parser.tokens(text)) != nil || Repeat.parse(text, Date()) != nil { guard quiet > 1.8 else { return } }
                 else if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
                 else if let s = lista.said(text, Date()) {
                     if case .add = s { guard quiet > 1.8 else { return } } else { ready = true }   // przy zapisywaniu często ktoś jeszcze dopowiada
@@ -495,6 +509,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             answering = false
             save(entry, before.isEmpty ? text : before + " " + text, round)
         } else {
+            if repeating("przypomnij " + text) { pending = nil; return }
             let entry = Parser.reminder(text, now: Date())
             guard entry != nil || quiet > 4 else { return }
             pending = nil
@@ -513,7 +528,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             tell(on ? ["Zaczynamy."] + (next().map { [$0] } ?? []) : ["Koniec treningu."])
             return
         }
-        if vibrate(text) { return }
+        if repeating(text) || vibrate(text) { return }
         loadBoard()
         if let said = board.said(Parser.tokens(text).map(\.norm), Date()) {
             if case .mark(let ids, let on) = said { mark(ids, on) }
@@ -600,7 +615,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func silence(_ id: String) { if let r = reminders.first(where: { $0.id == id }) { remove(r) } }
 
     /// Wpis wpisany palcem w aplikacji, rozumiany tak samo jak mówiony.
-    func addToLista(_ text: String) { if vibrate(text) { return }; if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
+    func addToLista(_ text: String) { if repeating("zapisz " + text) || vibrate(text) { return }; if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
     func toggleLista(_ id: String) { loadLista(); apply(lista.items.first { $0.id == id }?.done == nil ? .done(id) : .undo(id)) }
     func dropLista(_ id: String) { loadLista(); apply(.drop(id)) }
 
@@ -774,10 +789,60 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         return true
     }
 
+    /// „Przypominaj codziennie o 17 o lekach", „usuń przypomnienie o lekach", „jakie mam przypomnienia".
+    private func repeating(_ text: String) -> Bool {
+        let w = Parser.tokens(text).map(\.norm), mine = reminders.filter { $0.days != nil }
+        guard let first = w.first else { return false }
+        let about = w.contains { $0.hasPrefix("przypom") }
+        if about, ["usun", "skasuj", "wylacz", "przestan", "skresl"].contains(first) {
+            func stem(_ s: String) -> String { String(s.prefix(max(4, s.count - 3))) }
+            let said = w.dropFirst().filter { $0.count > 3 && !$0.hasPrefix("przypom") }
+            let hit = mine.filter { r in Parser.tokens(r.text).map(\.norm).contains { x in x.count > 3 && said.contains { $0.hasPrefix(stem(x)) } } }
+            guard !hit.isEmpty else { return false }   // jednorazowe są na Liście
+            guard Set(hit.map(\.text)).count == 1 else { tell(["Pasuje więcej niż jedno przypomnienie. Powiedz dokładniej."]); return true }
+            hit.forEach(remove)
+            tell(["Usunięte, " + hit[0].text + "."])
+            return true
+        }
+        if about, ["jakie", "co", "ile"].contains(first), !w.contains(where: { $0.hasPrefix("przypomnij") }) {
+            guard !mine.isEmpty else { return false }
+            tell(mine.prefix(5).map { $0.text + ", " + Repeat.say($0.days!, [$0.minute!]) + "." })
+            return true
+        }
+        let asked = ["zapisz", "dodaj", "ustaw"].contains(first) || first.hasPrefix("przypom") || Parser.vibration(Parser.tokens(text)) != nil
+        guard asked, let e = Repeat.parse(text, Date()) else { return false }
+        if e.strange { tell(["Umiem codziennie albo w wybrane dni tygodnia."]); return true }
+        guard !e.minutes.isEmpty else { remind(nil, text); return true }
+        for m in e.minutes {
+            guard let d = Repeat.next(e.days, m, after: Date()) else { continue }
+            addReminder(Reminder(id: UUID().uuidString, date: d, text: e.text, pulses: e.pulses, days: e.days, minute: m))
+        }
+        note("PRZYPOMNIENIE powtarzane \(Repeat.say(e.days, e.minutes))")
+        var out = [(Phrases.spoken(Repeat.say(e.days, e.minutes)), true), (Phrases.spoken(e.text), false)]
+        if let n = e.pulses { out.append((band.on ? "Zawibruję " + Self.times[n - 1] + "." : "Opaska jest wyłączona, więc dam znać tylko w telefonie.", true)) }
+        if running { say(.willRemind, out) }
+        return true
+    }
+
+    /// Powtarzane pilnuje sam telefon, więc działa także przy wyłączonym Pagerze.
+    private func schedule(_ r: Reminder) {
+        guard let days = r.days, let minute = r.minute else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "Pager"
+        c.body = r.text
+        c.sound = .default
+        for d in days.count == 7 ? [0] : days {
+            var at = DateComponents(hour: minute / 60, minute: minute % 60)
+            if d > 0 { at.weekday = d }
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: r.id + "-\(d)", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: true)))
+        }
+    }
+
     private func addReminder(_ r: Reminder) {
         reminders.append(r)
         reminders.sort { $0.date < $1.date }
         storeReminders()
+        if r.days != nil { schedule(r); return }
         let c = UNMutableNotificationContent()
         c.title = "Pager"
         c.body = r.text
@@ -789,7 +854,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func remove(_ r: Reminder) {
         reminders.removeAll { $0.id == r.id }
         storeReminders()
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [r.id])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [r.id] + (0...7).map { r.id + "-\($0)" })
         note("USUNIĘTE przypomnienie: \(r.text)")
     }
 
@@ -802,6 +867,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func speakDue() {
         guard !speaking, !learning, !thinking, pending == nil, asking == nil, let r = reminders.first, r.date <= Date() else { return }
         reminders.removeFirst()
+        if let n = r.next(Date()) { reminders.append(n); reminders.sort { $0.date < $1.date } }
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
         // Termin ma trzy impulsy, zwykłe przypomnienie dwa.
