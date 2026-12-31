@@ -21,10 +21,12 @@ enum BandWire {
     }
 
     /// Czas podwójnego stuknięcia według opaski, albo nil, gdy to inne zdarzenie.
-    static func tap(_ data: Data) -> UInt32? {
+    static func tap(_ data: Data) -> UInt32? { event(data).flatMap { $0.id == 14 ? $0.at : nil } }
+
+    static func event(_ data: Data) -> (id: Int, at: UInt32)? {
         let b = [UInt8](data)
-        guard b.count >= 20, b[0] == 0xAA, b[1] == 1, b[8] == 48, b[10] == 14, b[11] == 0, crc16(Array(b[0..<6])) == UInt16(b[6]) | UInt16(b[7]) << 8 else { return nil }
-        return (0..<4).reduce(0) { $0 | UInt32(b[12 + $1]) << (8 * UInt32($1)) }
+        guard b.count >= 20, b[0] == 0xAA, b[1] == 1, b[8] == 48, crc16(Array(b[0..<6])) == UInt16(b[6]) | UInt16(b[7]) << 8 else { return nil }
+        return (Int(b[10]) | Int(b[11]) << 8, (0..<4).reduce(0) { $0 | UInt32(b[12 + $1]) << (8 * UInt32($1)) })
     }
 
     static func crc16(_ b: [UInt8]) -> UInt16 {

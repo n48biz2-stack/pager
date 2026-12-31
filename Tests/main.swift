@@ -253,6 +253,33 @@ var full = GymNow(Export.gym([], spec, taken: [], calendar: cal), GymInbox(), d(
 var rounds = 0
 while !full.finished, rounds < 200 { rounds += 1; full.act("save", "", 0, d(30, 12), key: "r\(rounds)") }
 check("trening stukaniem do końca", rounds, full.list.map(\.sets).reduce(0, +))
+// Alarmy w opasce: ramki z testów whoop-ble-swift.
+func raw(_ h: String) -> Data { Data(stride(from: 0, to: h.count, by: 2).map { i in UInt8(h.dropFirst(i).prefix(2), radix: 16)! }) }
+let af = hex(BandPlan.frame(1, 1_700_000_000, [47, 152], 7, 9))
+check("alarm nagłówek", String(af.prefix(16)), "AA011C000001E381")
+check("alarm treść", String(af.dropFirst(22).prefix(42)), "040100F1536500002F980000000000000000071E00")
+let rep = BandPlan.reply(raw("aa01200001002f81245b432a01040100f1536500002f980000000000000000071e000000c41e0ca6"))
+check("alarm odpowiedź", [rep.map { Int($0.command) }, rep.map { Int($0.seq) }, rep.map { Int($0.result) }, rep.flatMap { BandPlan.time($0.body) }.map { Int($0.at) }], [67, 42, 1, 1_700_000_000])
+check("alarm zdarzenie", BandWire.tap(raw("aa0110000100208130000e0000f1536500000000d173f468")), 1_700_000_000)
+func w(_ t: UInt32, _ term: Bool = false) -> BandPlan.Want { .init(at: t, term: term) }
+let empty = Dictionary(uniqueKeysWithValues: (1...6).map { ($0, UInt32(0)) })
+var bp = BandPlan.steps(read: empty, mine: [:], want: [w(9000), w(5000, true)], now: 1000)
+check("plan pierwszy raz", bp, .init(set: [2: w(5000, true), 3: w(9000)], clear: [], mine: [2: 5000, 3: 9000]))
+bp = BandPlan.steps(read: empty.merging([2: 5000, 3: 9000]) { $1 }, mine: [2: 5000, 3: 9000], want: [w(5000), w(9000)], now: 1000)
+check("plan bez zmian", bp, .init(set: [:], clear: [], mine: [2: 5000, 3: 9000]))
+bp = BandPlan.steps(read: empty.merging([2: 5000, 3: 9000]) { $1 }, mine: [2: 5000, 3: 9000], want: [w(9000)], now: 1000)
+check("plan po odhaczeniu", bp, .init(set: [:], clear: [2], mine: [3: 9000]))
+bp = BandPlan.steps(read: empty.merging([1: 7000, 4: 8000]) { $1 }, mine: [1: 7000], want: [w(2000), w(3000), w(4000), w(5000), w(6000), w(7100), w(9000)], now: 1000)
+check("plan nie rusza cudzych", [bp.set.keys.sorted(), bp.clear], [[2, 3, 5, 6], []])
+bp = BandPlan.steps(read: empty.merging([1: 7000]) { $1 }, mine: [:], want: [w(7100), w(7200)], now: 1000)
+check("plan przy budziku", bp.set.values.map(\.at), [7200])
+bp = BandPlan.steps(read: empty, mine: [2: 5000], want: [w(5000), w(5030)], now: 1000)
+check("plan po skasowaniu", bp.set, [2: w(5000)])
+let dl = board.daily(d(30, 12), days: 2, cal) { $0.hour >= 10 }
+check("codzienne godziny", dl.map(\.at), [d(30, 20), d(31, 10), d(31, 20)])
+check("codzienne razem", dl[0].names, ["Okna wieczór", "Gitara"])
+var bd = board; bd.mark(["c", "d"], true, d(30, 12), cal)
+check("codzienne po odhaczeniu", bd.daily(d(30, 12), days: 1, cal) { $0.hour >= 10 }.count, 0)
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)

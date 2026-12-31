@@ -50,6 +50,19 @@ struct Board: Codable, Equatable {
         return (i, h >= Double(i.hour))
     }
 
+    /// Najbliższe codzienne przypomnienia o tym, co jeszcze niezrobione. Rzeczy z tej samej godziny idą razem.
+    func daily(_ now: Date, days: Int, _ calendar: Calendar = .current, wanted: (Item) -> Bool) -> [(at: Date, names: [String])] {
+        var out: [Date: [String]] = [:]
+        for k in 0..<days {
+            let day = calendar.date(byAdding: .day, value: k, to: calendar.startOfDay(for: now))!
+            for i in items where wanted(i) {
+                let at = calendar.date(bySettingHour: i.hour, minute: 0, second: 0, of: day)!
+                if at > now, !(log[Self.day(at, calendar)] ?? []).contains(i.id) { out[at, default: []].append(i.name) }
+            }
+        }
+        return out.keys.sorted().map { ($0, out[$0]!) }
+    }
+
     /// Ile z listy było zrobione w kolejnych dniach, najstarszy pierwszy. Dzień z przeniesionej historii liczy się, nawet gdy nie wiadomo, co to było.
     func past(_ n: Int, _ now: Date, _ calendar: Calendar = .current) -> [Double] {
         (0..<n).reversed().map { k in

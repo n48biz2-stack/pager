@@ -108,6 +108,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         brain.note = { [weak self] in self?.note($0) }
         band.note = { [weak self] in self?.note($0) }
         band.tapped = { [weak self] in self?.bandTap() }
+        band.fired = { [weak self] in self?.wrist() }
         band.open()
         loadVoices()
         countSamples()
@@ -156,6 +157,36 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         restart("start")
         say(.start)
+    }
+
+    // MARK: Przypomnienia na ręce
+
+    /// Rano nie wiadomo, o której wstanie, więc rzeczy przed 10 domyślnie nie wibrują.
+    func onWrist(_ i: Board.Item) -> Bool { (UserDefaults.standard.dictionary(forKey: "naReke") as? [String: Bool])?[i.id] ?? (i.hour >= 10) }
+    func setOnWrist(_ i: Board.Item, _ on: Bool) {
+        var d = UserDefaults.standard.dictionary(forKey: "naReke") as? [String: Bool] ?? [:]
+        d[i.id] = on
+        UserDefaults.standard.set(d, forKey: "naReke")
+        objectWillChange.send()
+        wrist()
+    }
+
+    /// Układa najbliższe przypomnienia dla opaski. Ten sam zestaw zawsze daje ten sam plan, więc można to wołać często.
+    func wrist() {
+        guard band.on else { return }
+        let now = Date(), daily = board.daily(now, days: 3) { self.onWrist($0) }
+        let terms = Set(lista.items.filter { i in i.date != nil && reminders.contains { $0.id == i.id && $0.date < i.date! } }.map(\.id))
+        band.plan(reminders.filter { $0.date > now }.map { BandPlan.Want(at: UInt32($0.date.timeIntervalSince1970), term: terms.contains($0.id)) }
+                  + daily.map { BandPlan.Want(at: UInt32($0.at.timeIntervalSince1970), term: false) })
+        // Opaska nie powie, o co chodzi, więc na ekranie czeka cicha podpowiedź.
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: (0..<6).map { "dzien-\($0)" })
+        for (k, d) in daily.prefix(6).enumerated() {
+            let c = UNMutableNotificationContent()
+            c.title = "Pager"
+            c.body = d.names.joined(separator: ", ")
+            center.add(UNNotificationRequest(identifier: "dzien-\(k)", content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, d.at.timeIntervalSinceNow), repeats: false)))
+        }
     }
 
     // MARK: Trening z opaską
@@ -620,6 +651,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         BoardStore.save(b)
         try? JSONEncoder().encode(b).write(to: Self.docs.appendingPathComponent("tablica-kopia.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         WidgetCenter.shared.reloadTimelines(ofKind: "tablica")
+        wrist()
     }
 
     func mark(_ ids: [String], _ on: Bool) {
@@ -747,6 +779,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private func storeReminders() {
         try? JSONEncoder().encode(reminders).write(to: remindersURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        wrist()
     }
 
     /// Powiadomienie wysyła system, a tu dochodzi głos w słuchawce.
@@ -756,7 +789,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         storeReminders()
         note("PRZYPOMINAM: \(r.text)")
         // Termin ma trzy impulsy, zwykłe przypomnienie dwa.
-        band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double)
+        // Jeśli przypomnienie siedzi w opasce, zawibrowała już sama.
+        if !band.holds(r.date), !band.justRang { band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double) }
         say(.remind, [(Phrases.spoken(r.text), false)])
     }
 
