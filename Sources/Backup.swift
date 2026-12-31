@@ -52,7 +52,9 @@ struct Backup: Codable {
 
 struct BackupSection: View {
     @EnvironmentObject var l: Listener
-    @State private var picking = false, restoring = false, found: Backup?
+    @State private var picking = false
+    @State private var restoring = false
+    @State private var found: Backup?
 
     var body: some View {
         Section {
