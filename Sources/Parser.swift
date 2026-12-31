@@ -11,7 +11,7 @@ struct Exercise {
 }
 
 struct SetEntry: Equatable { let id: String; let kg: Double; let reps: Int }
-struct ReminderEntry: Equatable { let date: Date; let text: String }
+struct ReminderEntry: Equatable { let date: Date; let text: String; var pulses: Int? = nil }
 
 /// Czego zabrakło w serii, żeby dopytać tylko o to.
 enum Missing: String, Equatable { case name = "ćwiczenie", reps = "powtórzenia", numbers = "ciężar i powtórzenia", all = "wszystko" }
@@ -294,8 +294,36 @@ enum Parser {
         return nil
     }
 
+    /// „Zawibruj dwa razy": ile impulsów i reszta zdania. Nil, gdy o wibracji nie ma mowy.
+    static func vibration(_ t: [Token]) -> (pulses: Int?, rest: [Token])? {
+        func isBuzz(_ w: String) -> Bool { ["zawibr", "zawiruj", "wibruj", "wibrow", "wibracj"].contains { w.hasPrefix($0) } }
+        guard let at = t.firstIndex(where: { isBuzz($0.norm) }) else { return nil }
+        var used: Set<Int> = [at], pulses: Int?
+        if at > 0, t[at - 1].norm == "za" { used.insert(at - 1) }   // „za wibruj" bywa zapisane osobno
+        if let k = used.min(), k > 0, ["i", "a", "oraz", "niech"].contains(t[k - 1].norm) { used.insert(k - 1) }
+        let words = ["jeden": 1, "dwa": 2, "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6]
+        for i in t.indices where pulses == nil {
+            let w = t[i].norm
+            if w == "dwukrotnie" { pulses = 2; used.insert(i) }
+            else if w == "trzykrotnie" { pulses = 3; used.insert(i) }
+            else if ["raz", "razy", "x"].contains(w) {
+                if i > 0, let n = words[t[i - 1].norm] ?? Int(t[i - 1].norm) { pulses = n; used.insert(i - 1); used.insert(i) }
+                else if w == "raz" { pulses = 1; used.insert(i) }
+            }
+        }
+        let rest = t.indices.filter { !used.contains($0) }.map { t[$0] }
+        return (pulses.map { min(6, max(1, $0)) }, Array(rest.drop { filler.contains($0.norm) }))
+    }
+    private static let filler: Set<String> = ["mi", "prosze", "zeby", "zebym", "aby", "abym", "by", "ze", "i", "a", "przypomniec", "przypomnij", "przypomniala", "przypomnial", "przypomnialo", "przypomnienie",
+                                              "pamietac", "pamietal", "zapisz", "dodaj", "ustaw", "opaska", "opaske", "opasce", "na", "telefon"]
+
     static func reminder(_ text: String, now: Date, calendar: Calendar = .current) -> ReminderEntry? {
-        let t = tokens(text), nums = numbers(t)
+        let all = tokens(text), buzz = vibration(all), t = buzz?.rest ?? all, nums = numbers(t)
+        // Dzień inny niż dziś i jutro rozumie Lista, tak samo jak przy terminach.
+        if !t.contains(where: { $0.norm == "za" }), Lista.when(t.filter { !["o", "jutro", "dzis", "dzisiaj"].contains($0.norm) }, now, calendar).0 != nil {
+            let (d, timed, rest) = Lista.when(t, now, calendar)
+            if let d, timed { return entry(d, rest.map(\.raw), buzz) }
+        }
         var used = IndexSet(), date: Date?
         for i in t.indices where t[i].norm == "za" && i + 1 < t.count {
             let w = t[i + 1].norm
@@ -338,9 +366,13 @@ enum Parser {
         }
         guard let when = date else { return nil }
         let words = t.indices.filter { !used.contains($0) }.map { t[$0].raw }
-        let skip: Set<String> = ["zeby", "zebym", "ze"]
+        return entry(when, words, buzz)
+    }
+
+    private static func entry(_ date: Date, _ words: [String], _ buzz: (pulses: Int?, rest: [Token])?) -> ReminderEntry {
+        let skip: Set<String> = buzz == nil ? ["zeby", "zebym", "ze"] : filler
         let rest = words.drop { skip.contains(String(fold($0))) }
-        return ReminderEntry(date: when, text: rest.isEmpty ? "przypomnienie" : rest.joined(separator: " "))
+        return ReminderEntry(date: date, text: rest.isEmpty ? "przypomnienie" : rest.joined(separator: " "), pulses: buzz?.pulses)
     }
 }
 

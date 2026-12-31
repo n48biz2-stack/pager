@@ -3,7 +3,20 @@ import Foundation
 /// Przypomnienia zapisane w samej opasce: wibruje o czasie także wtedy, gdy telefon uśpił Pagera albo leży daleko.
 /// Opaska ma sześć alarmów. Pierwszego Pager nigdy nie rusza, bo tam zwykle siedzi budzik Whoop, a w pozostałych omija wszystko, czego sam nie wpisał.
 enum BandPlan {
-    struct Want: Equatable { var at: UInt32, term: Bool }
+    struct Want: Equatable {
+        var at: UInt32, pulses: Int, again: UInt8 = 0
+        /// Bez podanej liczby: przypomnienie to dwa impulsy, termin trzy, całość dwa razy.
+        init(at: UInt32, term: Bool) { self.at = at; pulses = term ? 3 : 2; again = 1 }
+        init(at: UInt32, pulses: Int) { self.at = at; self.pulses = pulses }
+    }
+    /// Do czterech impulsów mieści się w jednym wzorze, więcej to powtórzenia pojedynczego.
+    static func pattern(_ n: Int) -> (effects: [UInt8], again: UInt8) {
+        n <= 4 ? (Array(Array(repeating: [47, 152] as [UInt8], count: max(1, n)).joined().dropLast()), 0) : ([47, 152], UInt8(min(6, n) - 1))
+    }
+    static func now(_ n: Int, _ seq: UInt8) -> Data {
+        let p = pattern(n), zeros = [UInt8](repeating: 0, count: 10 - p.effects.count)
+        return BandWire.frame(19, seq, [1] + p.effects + zeros + [p.again])
+    }
     struct Steps: Equatable { var set: [Int: Want] = [:], clear: [Int] = [], mine: [Int: UInt32] = [:] }
     static let slots = 1...6
 
@@ -38,8 +51,10 @@ enum BandPlan {
     }
     static func read(_ slot: Int, _ seq: UInt8) -> Data { BandWire.frame(67, seq, [4, UInt8(slot)]) }
     static func clear(_ slot: Int, _ seq: UInt8) -> Data { BandWire.frame(69, seq, [2, UInt8(slot)]) }
-    /// Zwykłe przypomnienie to dwa impulsy, termin trzy, całość powtórzona raz.
-    static func set(_ slot: Int, _ w: Want, _ seq: UInt8) -> Data { frame(slot, w.at, w.term ? BandWire.Buzz.triple.effects : BandWire.Buzz.double.effects, 1, seq) }
+    static func set(_ slot: Int, _ w: Want, _ seq: UInt8) -> Data {
+        let p = pattern(w.pulses)
+        return frame(slot, w.at, p.effects, max(p.again, w.again), seq)
+    }
     static func frame(_ slot: Int, _ at: UInt32, _ effects: [UInt8], _ again: UInt8, _ seq: UInt8) -> Data {
         var a: [UInt8] = [4, UInt8(slot)]
         a += bytes(at)

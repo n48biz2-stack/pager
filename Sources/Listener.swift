@@ -5,7 +5,7 @@ import UserNotifications
 
 /// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "Pager, przypomnij", zapisuje i odpowiada głosem.
 /// Każde zdarzenie trafia do pliku pager-log.txt, żeby było widać, kiedy i dlaczego przestał słuchać.
-struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String }
+struct Reminder: Codable, Identifiable { let id: String; let date: Date; let text: String; var pulses: Int? = nil }
 
 final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var running = false
@@ -176,7 +176,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard band.on else { return }
         let now = Date(), daily = board.daily(now, days: 3) { self.onWrist($0) }
         let terms = Set(lista.items.filter { i in i.date != nil && reminders.contains { $0.id == i.id && $0.date < i.date! } }.map(\.id))
-        band.plan(reminders.filter { $0.date > now }.map { BandPlan.Want(at: UInt32($0.date.timeIntervalSince1970), term: terms.contains($0.id)) }
+        band.plan(reminders.filter { $0.date > now }.map { r in
+                      let at = UInt32(r.date.timeIntervalSince1970)
+                      return r.pulses.map { BandPlan.Want(at: at, pulses: $0) } ?? BandPlan.Want(at: at, term: terms.contains(r.id))
+                  }
                   + daily.map { BandPlan.Want(at: UInt32($0.at.timeIntervalSince1970), term: false) })
         // Opaska nie powie, o co chodzi, więc na ekranie czeka cicha podpowiedź.
         let center = UNUserNotificationCenter.current()
@@ -459,6 +462,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
                 var ready = false
                 if Gym.mode(Parser.tokens(text).map(\.norm)) != nil { ready = true }
+                else if Parser.vibration(Parser.tokens(text)) != nil { guard quiet > 1.8 else { return } }
                 else if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
                 else if let s = lista.said(text, Date()) {
                     if case .add = s { guard quiet > 1.8 else { return } } else { ready = true }   // przy zapisywaniu często ktoś jeszcze dopowiada
@@ -509,6 +513,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             tell(on ? ["Zaczynamy."] + (next().map { [$0] } ?? []) : ["Koniec treningu."])
             return
         }
+        if vibrate(text) { return }
         loadBoard()
         if let said = board.said(Parser.tokens(text).map(\.norm), Date()) {
             if case .mark(let ids, let on) = said { mark(ids, on) }
@@ -595,7 +600,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func silence(_ id: String) { if let r = reminders.first(where: { $0.id == id }) { remove(r) } }
 
     /// Wpis wpisany palcem w aplikacji, rozumiany tak samo jak mówiony.
-    func addToLista(_ text: String) { if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
+    func addToLista(_ text: String) { if vibrate(text) { return }; if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
     func toggleLista(_ id: String) { loadLista(); apply(lista.items.first { $0.id == id }?.done == nil ? .done(id) : .undo(id)) }
     func dropLista(_ id: String) { loadLista(); apply(.drop(id)) }
 
@@ -744,18 +749,29 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             say(.noTime)
             return
         }
-        let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text)
+        let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text, pulses: entry.pulses)
         loadLista()
         var l = lista
         l.items.append(Lista.Item(id: r.id, text: entry.text.prefix(1).uppercased() + entry.text.dropFirst(), date: entry.date, timed: true))   // widać je też w widgecie
         storeLista(l)
         addReminder(r)
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "pl_PL")
-        f.dateFormat = "HH:mm"
-        let when = (Calendar.current.isDateInToday(r.date) ? "o " : "jutro o ") + f.string(from: r.date)
+        let when = Lista.say(r.date, true, Date())
         note("PRZYPOMNIENIE \(when)")
-        say(.willRemind, [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)])
+        var parts = [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)]
+        if let n = entry.pulses { parts.append((band.on ? "Zawibruję " + Self.times[n - 1] + "." : "Opaska jest wyłączona, więc dam znać tylko w telefonie.", true)) }
+        guard running else { return }
+        say(.willRemind, parts)
+    }
+    private static let times = ["raz", "dwa razy", "trzy razy", "cztery razy", "pięć razy", "sześć razy"]
+
+    /// „Zawibruj dwa razy o 17, żeby przypomnieć o praniu". Bez godziny i bez treści wibruje od razu.
+    private func vibrate(_ text: String) -> Bool {
+        guard let v = Parser.vibration(Parser.tokens(text)) else { return false }
+        if let entry = Parser.reminder(text, now: Date()) { remind(entry, text) }
+        else if v.rest.isEmpty {
+            if band.ready { band.buzz(times: v.pulses ?? 1) } else { tell(["Opaska nie jest połączona."]) }
+        } else { remind(nil, text) }
+        return true
     }
 
     private func addReminder(_ r: Reminder) {
@@ -790,7 +806,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         note("PRZYPOMINAM: \(r.text)")
         // Termin ma trzy impulsy, zwykłe przypomnienie dwa.
         // Jeśli przypomnienie siedzi w opasce, zawibrowała już sama.
-        if !band.holds(r.date), !band.justRang { band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double) }
+        if band.holds(r.date) || band.justRang {} else if let n = r.pulses { band.buzz(times: n) } else { band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double) }
         say(.remind, [(Phrases.spoken(r.text), false)])
     }
 

@@ -53,6 +53,8 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
         strap.writeValue(BandWire.buzz(b, seq), for: write, type: .withResponse)
     }
 
+    func buzz(times n: Int) { if ready { send { BandPlan.now(n, $0) } } }
+
     // MARK: Przypomnienia w opasce
 
     @Published private(set) var stored: [Date] = []      // co opaska naprawdę potwierdziła
@@ -205,7 +207,7 @@ struct BandSection: View {
                 }.buttonStyle(.borderless).disabled(!band.ready)
             }
         } header: { Text("Whoop") } footer: {
-            Text("Przypomnienia i terminy Pager zapisuje w opasce, więc wibruje sama, także gdy telefon śpi: dwa impulsy to przypomnienie, trzy to termin. Rzeczy z Tablicy wibrują codziennie, jeśli nie są jeszcze zrobione. Budzika Whoop Pager nie rusza.")
+            Text("Przypomnienia i terminy Pager zapisuje w opasce, więc wibruje sama, także gdy telefon śpi: dwa impulsy to przypomnienie, trzy to termin. Rzeczy z Tablicy wibrują codziennie, jeśli nie są jeszcze zrobione. Budzika Whoop Pager nie rusza. Powiedz: Pager, zawibruj dwa razy o 17, żeby przypomnieć o praniu.")
         }
     }
 }
