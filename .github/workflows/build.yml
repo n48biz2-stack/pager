@@ -19,6 +19,11 @@ jobs:
       - run: bash Tests/libs.sh
       - run: bash Tests/voice.sh
       - run: bash Tests/llama.sh
+      # Przycisk bez otwierania aplikacji wymaga narzędzi z iOS 26 lub nowszych.
+      - run: |
+          x=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          echo "DEVELOPER_DIR=${x:?brak Xcode 26}/Contents/Developer" >> "$GITHUB_ENV"
+          echo "WYBRANY $x"
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: >
