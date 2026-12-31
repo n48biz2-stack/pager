@@ -5,4 +5,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: swiftc Sources/Parser.swift Sources/Phrases.swift Sources/Talk.swift Sources/Board.swift Sources/Gym.swift Sources/GymExport.swift Sources/Lista.swift Sources/BandWire.swift Sources/BandPlan.swift Sources/Repeat.swift Tests/main.swift -o /tmp/testy && /tmp/testy
+      - run: swiftc Sources/Parser.swift Sources/When.swift Sources/Phrases.swift Sources/Talk.swift Sources/Board.swift Sources/Gym.swift Sources/GymExport.swift Sources/Lista.swift Sources/BandWire.swift Sources/BandPlan.swift Sources/Repeat.swift Tests/main.swift -o /tmp/testy && /tmp/testy

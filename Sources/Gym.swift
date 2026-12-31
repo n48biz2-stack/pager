@@ -77,6 +77,23 @@ struct GymInbox: Codable, Equatable {
     var puts: [Put] = []
     var day = "", workout: String?, pick: String?, draft: Num?   // wybór ważny tylko danego dnia
     var list: Bool?   // zamiast ćwiczenia cała lista
+
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        puts = try c.decodeIfPresent([Put].self, forKey: .puts) ?? []
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? ""
+        workout = try c.decodeIfPresent(String.self, forKey: .workout)
+        pick = try c.decodeIfPresent(String.self, forKey: .pick)
+        draft = try c.decodeIfPresent(Num.self, forKey: .draft)
+        list = try c.decodeIfPresent(Bool.self, forKey: .list)
+    }
+
+    /// Klucze odebranych serii: wszystkie, które widget nadal trzyma, i sto ostatnich. Ucięcie tych pierwszych dublowało serie.
+    func received(_ taken: [String]) -> [String] {
+        let held = Set(puts.map(\.key))
+        return taken.filter { held.contains($0) } + taken.filter { !held.contains($0) }.suffix(100)
+    }
 }
 
 extension Gym {

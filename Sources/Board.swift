@@ -10,6 +10,14 @@ struct Board: Codable, Equatable {
     var log: [String: [String]] = [:]   // dzień -> odhaczone
     var at = Date.distantPast           // ostatnia zmiana, wygrywa nowsza
 
+    init(items: [Item] = [], log: [String: [String]] = [:], at: Date = .distantPast) { self.items = items; self.log = log; self.at = at }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        items = try c.decode([Item].self, forKey: .items)
+        log = try c.decodeIfPresent([String: [String]].self, forKey: .log) ?? [:]
+        at = try c.decodeIfPresent(Date.self, forKey: .at) ?? .distantPast
+    }
+
     static let turn = 4   // dzień zmienia się o 4:00, żeby wieczorne dało się odhaczyć po północy
 
     static func day(_ date: Date, _ calendar: Calendar = .current) -> String {
@@ -81,15 +89,15 @@ struct Board: Codable, Equatable {
 
     // MARK: Głos
 
-    enum Said: Equatable { case mark([String], Bool), left }
+    enum Said: Equatable { case mark([String], Bool), asked(String), left }
 
     /// „suplementy zrobione", „cofnij książkę", „co mi zostało". Nic pewnego nie znaczy nil.
     func said(_ words: [String], _ now: Date, _ calendar: Calendar = .current) -> Said? {
         guard !items.isEmpty else { return nil }
         func has(_ stems: [String]) -> Bool { words.contains { w in stems.contains { w.hasPrefix($0) } } }
-        let off = has(["cofn", "odznacz", "niezrobi"]) || zip(words, words.dropFirst()).contains { $0 == "nie" && ($1.hasPrefix("zrobi") || $1.hasPrefix("wzi")) }
-        let on = has(["zrobi", "wziet", "wzial", "odhacz", "zaznacz", "gotow", "przeczyta", "zalicz", "skoncz", "polkn"])
-        if !on, !off { return has(["zosta"]) && has(["co", "ile"]) ? .left : nil }
+        let (yes, no) = Done.said(words), off = no || has(["cofn", "odznacz"])
+        if !yes, !off { return has(["zosta"]) && has(["co", "ile"]) ? .left : nil }
+        let on = yes, asks = words.first == "czy"
         if words.contains("wszystko"), on, !off {
             let h = Self.hour(now, calendar), done = done(now, calendar), due = items.filter { h >= Double($0.hour) && !done.contains($0.id) }
             return due.isEmpty ? nil : .mark(due.map(\.id), true)
@@ -103,6 +111,7 @@ struct Board: Codable, Equatable {
         let h = Self.hour(now, calendar)
         let pick = scored.filter { $0.1 == top }.map(\.0).min { abs(Double($0.hour) - h) < abs(Double($1.hour) - h) }!
         // „książka i suplementy zrobione": druga rzecz, która nie dzieli słów z pierwszą.
+        if asks { return .asked(pick.id) }
         let others = scored.map(\.0).filter { o in o.id != pick.id && !o.words.contains { g in pick.words.contains(g) } }
         return .mark([pick.id] + others.map(\.id), !off)
     }
@@ -118,6 +127,7 @@ struct Board: Codable, Equatable {
         switch s {
         case .mark(let ids, let on):
             return (on ? "Jest, " : "Cofnięte, ") + names(ids) + ". " + (done.count == items.count ? "Komplet." : Self.count(done.count, items.count))
+        case .asked(let id): return done.contains(id) ? "Tak, zrobione." : "Jeszcze nie."
         case .left:
             let left = items.map(\.id).filter { !done.contains($0) }
             return left.isEmpty ? "Nic, komplet." : "Zostało: " + items.filter { left.contains($0.id) }.map { $0.name.lowercased() }.joined(separator: ", ") + "."

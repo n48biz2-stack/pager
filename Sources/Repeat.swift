@@ -44,7 +44,7 @@ enum Repeat {
 
         var minutes: [Int] = [], end = -1
         for i in w.indices where !used.contains(i) && (w[i] == "o" || (w[i] == "i" && i == end)) {
-            guard var (m, next) = time(t, i + 1) else { continue }
+            guard var (m, next) = When.clock(t, Parser.numbers(t), i + 1) else { continue }
             var late = false, early = false
             if next < w.count {
                 if w[next] == "wieczorem" { late = true; next += 1 }
@@ -60,20 +60,6 @@ enum Repeat {
         for i in w.indices where !used.contains(i) && ["w", "we", "i", "oraz", "na"].contains(w[i]) && (i + 1 == w.count || used.contains(i + 1)) { used.insert(i) }
         let rest = w.indices.filter { !used.contains($0) }.map { t[$0] }.drop { filler.contains($0.norm) && $0.norm != "o" }
         return RepeatEntry(days: days.sorted(), minutes: Array(Set(minutes)).sorted(), text: rest.isEmpty ? "przypomnienie" : rest.map(\.raw).joined(separator: " "), pulses: buzz?.pulses, strange: strange)
-    }
-
-    /// Godzina od podanego miejsca i pierwszy wyraz za nią.
-    private static func time(_ t: [Token], _ i: Int) -> (Int, Int)? {
-        guard i < t.count else { return nil }
-        let nums = Parser.numbers(t), x = t[i].norm
-        var h: Int?, m = 0, end = i + 1
-        if x == "dwudziestej" { h = 20; if end < t.count, let e = Parser.ordinals[t[end].norm], e <= 3 { h = 20 + e; end += 1 } }
-        else if let o = Parser.ordinals[x] { h = o }
-        else if x.contains(".") { let p = x.split(separator: ".").compactMap { Int($0) }; if p.count == 2, p[1] < 60 { h = p[0]; m = p[1] } }
-        else if let n = nums.first(where: { $0.start == i }) { h = Int(n.value); end = n.end }
-        guard let hour = h, (0...23).contains(hour) else { return nil }
-        if let n = nums.first(where: { $0.start == end }), (0...59).contains(n.value), n.value >= 10 || t[end].colon { m = Int(n.value); end = n.end }
-        return (hour * 60 + m, end)
     }
 
     static func next(_ days: [Int], _ minute: Int, after: Date, _ c: Calendar = .current) -> Date? {

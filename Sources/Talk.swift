@@ -14,6 +14,8 @@ enum Talk {
     static func best(_ lines: [String], calendar: Calendar = .current) -> [Best] {
         let f = DateFormatter()
         f.locale = Locale(identifier: "pl_PL"); f.timeZone = calendar.timeZone; f.dateFormat = "yyyy-MM-dd"
+        let full = DateFormatter()
+        full.locale = f.locale; full.timeZone = f.timeZone; full.dateFormat = "yyyy-MM-dd HH:mm:ss"
         var out: [Best] = []
         func add(_ b: Best) {
             if let i = out.firstIndex(where: { $0.day == b.day && $0.id == b.id }) {
@@ -25,7 +27,7 @@ enum Talk {
         }
         for l in lines {
             let p = l.components(separatedBy: " | ")
-            guard p.count == 4, Plan.find(p[1]) != nil, let d = f.date(from: String(p[0].prefix(10))) else { continue }
+            guard p.count == 4, Plan.find(p[1]) != nil, let when = full.date(from: p[0]), let d = f.date(from: Board.day(when, calendar)) else { continue }
             let n = p[3].components(separatedBy: " x ")
             guard n.count == 2, let kg = Double(n[0].replacingOccurrences(of: ",", with: ".")), let reps = Int(n[1]) else { continue }
             add(Best(day: d, id: p[1], kg: kg, reps: reps))
@@ -34,7 +36,7 @@ enum Talk {
     }
 
     static func ago(_ day: Date, _ now: Date, _ calendar: Calendar) -> String {
-        let n = calendar.dateComponents([.day], from: calendar.startOfDay(for: day), to: calendar.startOfDay(for: now)).day ?? 0
+        let n = calendar.dateComponents([.day], from: calendar.startOfDay(for: day), to: calendar.startOfDay(for: now.addingTimeInterval(-Double(Board.turn) * 3600))).day ?? 0
         return n <= 0 ? "dziś" : n == 1 ? "wczoraj" : "\(n) dni temu"
     }
 
@@ -63,7 +65,7 @@ enum Talk {
             return .say(amount(last) + ", " + ago(last.day, now, calendar) + ".")
         }
         if asks, has("dzis") {
-            let today = all.filter { calendar.isDate($0.day, inSameDayAs: now) }
+            let today = all.filter { calendar.isDate($0.day, inSameDayAs: now.addingTimeInterval(-Double(Board.turn) * 3600)) }
             guard !today.isEmpty else { return .say("Dziś jeszcze nic.") }
             return .say(today.compactMap { b in Plan.find(b.id).map { "\(Plan.spoken($0)), \(amount(b))." } }.joined(separator: " "))
         }

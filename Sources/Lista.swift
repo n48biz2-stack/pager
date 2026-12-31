@@ -6,34 +6,86 @@ struct Lista: Codable, Equatable {
         var id: String, text: String
         var date: Date?, timed = false      // termin, z godziną albo na cały dzień
         var added = Date(), done: Date?
+        var remind: Date?, pulses: Int?     // własna pora przypomnienia i liczba wibracji
+        var quick = false                   // „za 20 minut": po dniu nikogo już nie obchodzi
+
+        init(id: String, text: String, date: Date? = nil, timed: Bool = false, added: Date = Date(), done: Date? = nil, remind: Date? = nil, pulses: Int? = nil, quick: Bool = false) {
+            self.id = id; self.text = text; self.date = date; self.timed = timed; self.added = added; self.done = done; self.remind = remind; self.pulses = pulses; self.quick = quick
+        }
+        // Brak nowego pola w starym zapisie nie może kasować listy.
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            text = try c.decode(String.self, forKey: .text)
+            date = try c.decodeIfPresent(Date.self, forKey: .date)
+            timed = try c.decodeIfPresent(Bool.self, forKey: .timed) ?? false
+            added = try c.decodeIfPresent(Date.self, forKey: .added) ?? Date()
+            done = try c.decodeIfPresent(Date.self, forKey: .done)
+            remind = try c.decodeIfPresent(Date.self, forKey: .remind)
+            pulses = try c.decodeIfPresent(Int.self, forKey: .pulses)
+            quick = try c.decodeIfPresent(Bool.self, forKey: .quick) ?? false
+        }
     }
+    struct Dropped: Codable, Equatable { var item: Item, at: Date }
     var items: [Item] = []
     var gone: [String] = []                 // usunięte, żeby plik z komputera ich nie przywrócił
     var page = 0
+    var trash: [Dropped] = []               // kosz na 7 dni
+
+    init(items: [Item] = []) { self.items = items }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        items = try c.decode([Item].self, forKey: .items)
+        gone = try c.decodeIfPresent([String].self, forKey: .gone) ?? []
+        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 0
+        trash = try c.decodeIfPresent([Dropped].self, forKey: .trash) ?? []
+    }
+
+    /// Terminy sprzed dzisiaj, które nadal nie są zrobione. Nie znikają, dopóki ktoś ich nie odhaczy albo nie usunie.
+    func overdue(_ now: Date, _ c: Calendar = .current) -> [Item] {
+        items.filter { $0.done == nil && !$0.quick && ($0.date.map { $0 < c.startOfDay(for: now) } ?? false) }.sorted { $0.date! < $1.date! }
+    }
 
     /// Rzeczy bez terminu, nowe na górze. Odhaczone znikają po minucie, żeby dało się cofnąć.
-    func tasks(_ now: Date) -> [Item] { items.filter { $0.date == nil && ($0.done.map { now.timeIntervalSince($0) < 60 } ?? true) }.sorted { $0.added > $1.added } }
-    func open() -> [Item] { items.filter { $0.date == nil && $0.done == nil }.sorted { $0.added > $1.added } }
-    /// Terminy od najbliższego. Miniony znika następnego dnia.
+    func tasks(_ now: Date, _ c: Calendar = .current) -> [Item] {
+        let fresh = { (i: Item) in i.done.map { now.timeIntervalSince($0) < 60 } ?? true }
+        let late = items.filter { i in !i.quick && fresh(i) && (i.date.map { $0 < c.startOfDay(for: now) } ?? false) }.sorted { $0.date! < $1.date! }
+        return late + items.filter { $0.date == nil && fresh($0) }.sorted { $0.added > $1.added }
+    }
+    func open(_ now: Date = Date(), _ c: Calendar = .current) -> [Item] { overdue(now, c) + items.filter { $0.date == nil && $0.done == nil }.sorted { $0.added > $1.added } }
+    /// Terminy od najbliższego. Miniony przechodzi następnego dnia do zaległych.
     func dates(_ now: Date, _ c: Calendar = .current) -> [Item] {
         items.filter { $0.done == nil && ($0.date.map { $0 >= c.startOfDay(for: now) } ?? false) }.sorted { $0.date! < $1.date! }
     }
     func pages(_ now: Date, _ size: Int) -> Int { max(1, (tasks(now).count + size - 1) / size) }
 
     mutating func toggle(_ id: String, _ now: Date) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].done = items[i].done == nil ? now : nil } }
-    mutating func remove(_ id: String) { items.removeAll { $0.id == id }; gone = Array((gone + [id]).suffix(200)) }
+    mutating func remove(_ id: String, _ now: Date = Date()) {
+        if let i = items.first(where: { $0.id == id }) { trash.append(Dropped(item: i, at: now)) }
+        items.removeAll { $0.id == id }
+        gone = Array((gone + [id]).suffix(200))
+    }
+    mutating func restore(_ id: String) {
+        guard let k = trash.lastIndex(where: { $0.item.id == id }) else { return }
+        items.append(trash.remove(at: k).item)
+        gone.removeAll { $0 == id }
+    }
     mutating func merge(_ new: [Item]) -> [Item] {
         let add = new.filter { n in !gone.contains(n.id) && !items.contains { $0.id == n.id } }
         items += add
         return add
     }
-    mutating func clean(_ now: Date) {   // stare odhaczone i dawno minione terminy
-        for i in items where (i.done.map { now.timeIntervalSince($0) > 30 * 86400 } ?? false) || (i.date.map { now.timeIntervalSince($0) > 30 * 86400 } ?? false) { remove(i.id) }
+    /// Stare odhaczone i minione błahostki odpadają. Zaległego nie kasuje nigdy.
+    mutating func clean(_ now: Date) {
+        let old = items.filter { i in (i.done.map { now.timeIntervalSince($0) > 30 * 86400 } ?? false) || (i.quick && now.timeIntervalSince(i.date ?? now) > 2 * 86400) }.map(\.id)
+        items.removeAll { old.contains($0.id) }
+        if !old.isEmpty { gone = Array((gone + old).suffix(200)) }
+        trash.removeAll { now.timeIntervalSince($0.at) > 7 * 86400 }
     }
 
     // MARK: Głos
 
-    enum Said: Equatable { case add(String, Date?, Bool), done(String), undo(String), drop(String), which, tasks, dates(Date?) }
+    enum Said: Equatable { case add(String, Date?, Bool), done(String), undo(String), restore(String), keep(String), drop(String), which, tasks, dates(Date?) }
 
     func said(_ text: String, _ now: Date, _ c: Calendar = .current) -> Said? {
         let t = Parser.tokens(text), w = t.map(\.norm)
@@ -47,22 +99,23 @@ struct Lista: Codable, Equatable {
                 else if rest.count > 1, ["na", "do"].contains(x), rest[1].norm.hasPrefix("list") { rest.removeFirst(2) }
                 else { break }
             }
-            let (date, timed, words) = Self.when(rest, now, c)
+            let (date, timed, words) = When.find(rest, now, c)
             let s = words.map(\.raw).joined(separator: " ")
             guard let f = s.first else { return nil }
             return .add(f.uppercased() + s.dropFirst(), date, timed)
         }
         let ask = w.contains { ["co", "jakie", "jaki", "ile", "kiedy", "czy"].contains($0) }
         if ask, has(["lista", "liscie", "zadani", "zadan", "do"]), has(["lista", "liscie", "zadani", "zadan", "zrobieni"]) { return .tasks }
-        if ask, has(["termin", "spotka", "plan"]) || (has(["mam"]) && Self.when(t, now, c).0 != nil) {
-            let d = Self.when(t, now, c).0
+        if ask, has(["termin", "spotka", "plan"]) || (has(["mam"]) && When.find(t, now, c).date != nil) {
+            let d = When.find(t, now, c).date
             return .dates(d.map { c.startOfDay(for: $0) })
         }
         let undo = has(["cofn", "odznacz", "przywroc"]), drop = has(["usun", "skresl", "wykresl", "wyrzuc"])
-        let on = has(["zrobi", "odhacz", "zalatwi", "gotow", "zalicz", "skoncz", "kupion", "kupil"])
-        guard undo || drop || on, !ask else { return nil }
+        let (on, not) = Done.said(w)
+        guard undo || drop || on || not, !ask else { return nil }
+        if undo, w.count <= 2, let l = trash.last, now.timeIntervalSince(l.at) < 600, w.count == 1 || w[1].hasPrefix("usun") { return .restore(l.item.id) }
         // Porównuję początki słów, bo „meldunek" i „meldunku" to to samo.
-        let pool = undo ? items.filter { $0.done != nil } : items.filter { $0.done == nil && ($0.date.map { $0 >= c.startOfDay(for: now) } ?? true) }
+        let pool = undo ? items.filter { $0.done != nil } + trash.map(\.item) : items.filter { $0.done == nil && (!$0.quick || ($0.date ?? now) >= c.startOfDay(for: now)) }
         func stem(_ s: String) -> String { String(s.prefix(max(4, s.count - 3))) }
         let spoken = w.filter { $0.count > 3 }
         let score = pool.map { i in (i, Parser.tokens(i.text).map(\.norm).filter { x in x.count > 3 && spoken.contains { $0.hasPrefix(stem(x)) || x.hasPrefix(stem($0)) } }.count) }.filter { $0.1 > 0 }
@@ -70,83 +123,15 @@ struct Lista: Codable, Equatable {
         let best = score.filter { $0.1 == top }
         guard best.count == 1 else { return .which }
         let id = best[0].0.id
-        return undo ? .undo(id) : drop ? .drop(id) : .done(id)
+        if undo { return trash.contains { $0.item.id == id } ? .restore(id) : .undo(id) }
+        return drop ? .drop(id) : not ? .keep(id) : .done(id)
     }
 
-    /// Wyjmuje z wypowiedzi dzień i godzinę: „w poniedziałek o 10", „jutro", „4 stycznia o 13:30", „za tydzień".
-    static func when(_ t: [Token], _ now: Date, _ c: Calendar = .current) -> (Date?, Bool, [Token]) {
-        var used = Set<Int>(), day: Date?, minutes: Int?
-        let today = c.startOfDay(for: now), nums = Parser.numbers(t)
-        func plus(_ n: Int) -> Date { c.date(byAdding: .day, value: n, to: today)! }
-        func use(_ i: Int) {   // razem ze słowem przed nim: „w", „na", „do"
-            used.insert(i)
-            var k = i - 1
-            while k >= 0, ["w", "we", "na", "do", "dnia", "najblizszy", "najblizsza", "przyszly", "przyszla"].contains(t[k].norm) { used.insert(k); k -= 1 }
-        }
-        let week = [("niedziel", 1), ("poniedzial", 2), ("wtor", 3), ("srod", 4), ("czwartek", 5), ("czwartku", 5), ("piatek", 6), ("piatku", 6), ("sobot", 7)]
-        for i in t.indices where day == nil {
-            let x = t[i].norm
-            if ["dzis", "dzisiaj"].contains(x) { day = today; use(i) }
-            else if x == "jutro" { day = plus(1); use(i) }
-            else if x == "pojutrze" { day = plus(2); use(i) }
-            else if let (_, n) = week.first(where: { x.hasPrefix($0.0) }) {
-                let ahead = (n - c.component(.weekday, from: now) + 7) % 7
-                day = plus(ahead == 0 ? 7 : ahead); use(i)
-            } else if x == "za", i + 1 < t.count {
-                let n = nums.first { $0.start == i + 1 }, at = n?.end ?? i + 1, count = Int(n?.value ?? 1)
-                guard at < t.count else { continue }
-                let u = t[at].norm
-                let step = u.hasPrefix("tydzien") || u.hasPrefix("tygodn") ? 7 : u.hasPrefix("dzien") || u == "dni" ? 1 : 0
-                if step > 0 { day = plus(step * count); for k in i...at { used.insert(k) } }
-            } else if let m = months.firstIndex(where: { x.hasPrefix($0) }), i > 0 {
-                let d = Int(t[i - 1].norm) ?? days[t[i - 1].norm]
-                if let d, let y = next(d, m + 1, now, c) { day = y; used.insert(i); use(i - 1) }
-            } else if let r = x.range(of: #"^\d{1,2}\.\d{2}$"#, options: .regularExpression), i == 0 || t[i - 1].norm != "o" {
-                let p = x[r].split(separator: ".").compactMap { Int($0) }
-                if p.count == 2, let y = next(p[0], p[1], now, c) { day = y; use(i) }
-            }
-        }
-        for i in t.indices where t[i].norm == "o" && i + 1 < t.count && !used.contains(i) {
-            var k = i + 1
-            if t[k].norm.hasPrefix("godzin"), k + 1 < t.count { k += 1 }
-            var h: Int?, m = 0, end = k + 1
-            let x = t[k].norm
-            if x == "dwudziestej" { h = 20; if end < t.count, let e = Parser.ordinals[t[end].norm], e <= 3 { h = 20 + e; end += 1 } }
-            else if let o = Parser.ordinals[x] { h = o }
-            else if x.contains(".") { let p = x.split(separator: ".").compactMap { Int($0) }; if p.count == 2, p[1] < 60 { h = p[0]; m = p[1] } }
-            else if let n = nums.first(where: { $0.start == k }) { h = Int(n.value); end = n.end }
-            guard var hour = h, (0...24).contains(hour) else { continue }
-            if let n = nums.first(where: { $0.start == end }), (0...59).contains(n.value), n.value >= 10 || t[end].colon { m = Int(n.value); end = n.end }
-            for q in i..<end { used.insert(q) }
-            let eve = t.firstIndex { $0.norm == "wieczorem" }, noon = t.firstIndex { $0.norm == "poludniu" }, morning = t.firstIndex { $0.norm == "rano" }
-            if let eve { used.insert(eve) }
-            if let noon { used.insert(noon); if noon > 0, t[noon - 1].norm == "po" { used.insert(noon - 1) } }
-            if let morning { used.insert(morning) }
-            if hour < 12, eve != nil || noon != nil || (hour < 7 && morning == nil) { hour += 12 }
-            minutes = hour * 60 + m
-            break
-        }
-        let rest = t.indices.filter { !used.contains($0) }.map { t[$0] }
-        guard let minutes else { return (day, false, rest) }
-        var date = c.date(byAdding: .minute, value: minutes, to: day ?? today)!
-        if day == nil, date <= now { date = c.date(byAdding: .day, value: 1, to: date)! }
-        return (date, true, rest)
-    }
-
-    private static func next(_ d: Int, _ m: Int, _ now: Date, _ c: Calendar) -> Date? {
-        guard (1...31).contains(d), (1...12).contains(m) else { return nil }
-        let y = c.component(.year, from: now)
-        for k in 0...1 { if let x = c.date(from: DateComponents(year: y + k, month: m, day: d)), x >= c.startOfDay(for: now) { return x } }
-        return nil
-    }
-
-    private static let months = ["styczni", "luteg", "marca", "kwietni", "maja", "czerwc", "lipc", "sierpni", "wrzesni", "pazdziernik", "listopad", "grudni"]
     static let monthNames = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
     static let dayNames = ["pierwszego", "drugiego", "trzeciego", "czwartego", "piątego", "szóstego", "siódmego", "ósmego", "dziewiątego", "dziesiątego", "jedenastego", "dwunastego", "trzynastego",
                            "czternastego", "piętnastego", "szesnastego", "siedemnastego", "osiemnastego", "dziewiętnastego", "dwudziestego", "dwudziestego pierwszego", "dwudziestego drugiego",
                            "dwudziestego trzeciego", "dwudziestego czwartego", "dwudziestego piątego", "dwudziestego szóstego", "dwudziestego siódmego", "dwudziestego ósmego", "dwudziestego dziewiątego",
                            "trzydziestego", "trzydziestego pierwszego"]
-    private static let days = Dictionary(uniqueKeysWithValues: dayNames.enumerated().filter { !$0.element.contains(" ") }.map { (String(Parser.fold($0.element)), $0.offset + 1) })
     static let weekdays = ["w niedzielę", "w poniedziałek", "we wtorek", "w środę", "w czwartek", "w piątek", "w sobotę"]
 
     // MARK: Odpowiedź
@@ -165,21 +150,36 @@ struct Lista: Codable, Equatable {
     }
 
     func answer(_ s: Said, _ now: Date, _ c: Calendar = .current) -> String {
-        func name(_ id: String) -> String { items.first { $0.id == id }?.text ?? "" }
+        func name(_ id: String) -> String { (items + trash.map(\.item)).last { $0.id == id }?.text ?? "" }
         switch s {
         case .add(let t, let d, let timed): return "Zapisane. " + t + (d.map { ", " + Self.say($0, timed, now, c) } ?? "") + "."
         case .done(let id): return "Zrobione, " + name(id) + "."
-        case .undo(let id): return "Wraca na listę, " + name(id) + "."
+        case .keep(let id): return "Okej, zostaje na liście, " + name(id) + "."
+        case .undo(let id), .restore(let id): return "Wraca na listę, " + name(id) + "."
         case .drop(let id): return "Usunięte, " + name(id) + "."
         case .which: return "Pasuje więcej niż jedna rzecz. Powiedz dokładniej."
         case .tasks:
-            let o = open()
-            if o.isEmpty { return "Lista jest pusta." }
-            return "Masz " + Self.count(o.count) + ". " + o.prefix(5).map(\.text).joined(separator: ", ") + (o.count > 5 ? " i jeszcze \(o.count - 5)" : "") + "."
+            let late = overdue(now, c), o = open(now, c).filter { i in !late.contains { $0.id == i.id } }
+            let first = late.isEmpty ? "" : "Zaległe: " + late.prefix(3).map(\.text).joined(separator: ", ") + ". "
+            if o.isEmpty { return first.isEmpty ? "Lista jest pusta." : first.trimmingCharacters(in: .whitespaces) }
+            return first + "Masz " + Self.count(o.count) + ". " + o.prefix(5).map(\.text).joined(separator: ", ") + (o.count > 5 ? " i jeszcze \(o.count - 5)" : "") + "."
         case .dates(let day):
             let all = dates(now, c).filter { i in day.map { c.isDate(i.date!, inSameDayAs: $0) } ?? true }
             if all.isEmpty { return day == nil ? "Nie masz żadnych terminów." : "Nic nie masz zapisane." }
             return all.prefix(3).map { $0.text + ", " + Self.say($0.date!, $0.timed, now, c) }.joined(separator: ". ") + "."
         }
+    }
+}
+
+/// Czy ktoś mówi, że coś jest już zrobione. Plany („zrobię", „muszę zrobić") się nie liczą, a „nie zrobiłem" znaczy odwrotnie.
+enum Done {
+    private static let words = ["zrobil", "zrobion", "odhacz", "zaznacz", "zalatwil", "zalatwion", "gotow", "zalicz", "skonczyl", "skonczon", "kupil", "kupion", "wzial", "wziel", "wziet", "przeczytal", "przeczytan",
+                                "polkn", "oddal", "oddan", "odebral", "odebran", "wyslal", "wyslan", "zaplacil", "zaplacon"]
+    static func said(_ w: [String]) -> (yes: Bool, no: Bool) {
+        guard let i = w.firstIndex(where: { x in words.contains { x.hasPrefix($0) } }) else { return (false, w.contains { $0.hasPrefix("niezrobi") }) }
+        // „gotowanie" to nie „gotowe".
+        if w[i].hasPrefix("gotowa") && w[i] != "gotowa" { return (false, false) }
+        let no = w[..<i].suffix(4).contains("nie")
+        return (!no, no)
     }
 }

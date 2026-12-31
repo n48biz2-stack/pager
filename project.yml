@@ -56,6 +56,7 @@ targets:
         type: folder
         buildPhase: resources
       - Sources/Parser.swift
+      - Sources/When.swift
       - Sources/Lista.swift
       - Sources/ListaView.swift
       - Sources/Board.swift

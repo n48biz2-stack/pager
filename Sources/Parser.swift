@@ -288,12 +288,6 @@ enum Parser {
 
     static let ordinals = ["pierwszej": 1, "drugiej": 2, "trzeciej": 3, "czwartej": 4, "piatej": 5, "szostej": 6, "siodmej": 7, "osmej": 8, "dziewiatej": 9, "dziesiatej": 10, "jedenastej": 11, "dwunastej": 12, "trzynastej": 13, "czternastej": 14, "pietnastej": 15, "szesnastej": 16, "siedemnastej": 17, "osiemnastej": 18, "dziewietnastej": 19]
 
-    private static func unit(_ w: String) -> Double? {
-        if w.hasPrefix("minut") || w == "min" { return 60 }
-        if w.hasPrefix("godzin") || w == "godz" || w == "h" { return 3600 }
-        return nil
-    }
-
     /// „Zawibruj dwa razy": ile impulsów i reszta zdania. Nil, gdy o wibracji nie ma mowy.
     static func vibration(_ t: [Token]) -> (pulses: Int?, rest: [Token])? {
         func isBuzz(_ w: String) -> Bool { ["zawibr", "zawiruj", "wibruj", "wibrow", "wibracj"].contains { w.hasPrefix($0) } }
@@ -318,55 +312,10 @@ enum Parser {
                                               "pamietac", "pamietal", "zapisz", "dodaj", "ustaw", "opaska", "opaske", "opasce", "na", "telefon"]
 
     static func reminder(_ text: String, now: Date, calendar: Calendar = .current) -> ReminderEntry? {
-        let all = tokens(text), buzz = vibration(all), t = buzz?.rest ?? all, nums = numbers(t)
-        // Dzień inny niż dziś i jutro rozumie Lista, tak samo jak przy terminach.
-        if !t.contains(where: { $0.norm == "za" }), Lista.when(t.filter { !["o", "jutro", "dzis", "dzisiaj"].contains($0.norm) }, now, calendar).0 != nil {
-            let (d, timed, rest) = Lista.when(t, now, calendar)
-            if let d, timed { return entry(d, rest.map(\.raw), buzz) }
-        }
-        var used = IndexSet(), date: Date?
-        for i in t.indices where t[i].norm == "za" && i + 1 < t.count {
-            let w = t[i + 1].norm
-            if let u = unit(w) { date = now.addingTimeInterval(u); used.insert(integersIn: i...(i + 1)) }
-            else if i + 2 < t.count, let u = unit(t[i + 2].norm), w == "pol" || w.hasPrefix("poltor") {
-                date = now.addingTimeInterval(u * (w == "pol" ? 0.5 : 1.5)); used.insert(integersIn: i...(i + 2))
-            } else if let n = nums.first(where: { $0.start == i + 1 }), n.end < t.count, let u = unit(t[n.end].norm), n.value > 0 {
-                date = now.addingTimeInterval(u * n.value); used.insert(integersIn: i...n.end)
-            }
-            if date != nil { break }
-        }
-        if date == nil {
-            for i in t.indices where t[i].norm == "o" && i + 1 < t.count {
-                var h: Int?, end = i + 2, minute = 0
-                let w = t[i + 1].norm
-                if w == "dwudziestej" {
-                    h = 20
-                    if end < t.count, let x = ordinals[t[end].norm], x <= 3 { h = 20 + x; end += 1 }
-                } else if let x = ordinals[w] { h = x }
-                else if let x = Int(w) { h = x }
-                else if let n = nums.first(where: { $0.start == i + 1 }) { h = Int(n.value); end = n.end }
-                guard let hour = h, (0...24).contains(hour) else { continue }
-                if let m = nums.first(where: { $0.start == end }), (0...59).contains(m.value), m.value >= 10 || t[end].colon {
-                    minute = Int(m.value); end = m.end
-                }
-                used.insert(integersIn: i..<end)
-                let day = t.firstIndex { $0.norm == "jutro" }, eve = t.firstIndex { $0.norm == "wieczorem" }
-                for k in [day, eve, t.firstIndex { ["dzis", "dzisiaj", "rano"].contains($0.norm) }] { if let k { used.insert(k) } }
-                let start = calendar.startOfDay(for: now)
-                func at(_ d: Int, _ hh: Int) -> Date? {
-                    calendar.date(byAdding: .day, value: d, to: start).flatMap { calendar.date(bySettingHour: hh % 24, minute: minute, second: 0, of: $0) }
-                }
-                let eveHour = eve != nil && hour < 12 ? hour + 12 : hour
-                if day != nil { date = at(1, eveHour) }
-                else if let d = at(eveHour == 24 ? 1 : 0, eveHour), d > now { date = d }
-                else if eveHour < 12, let d = at(0, eveHour + 12), d > now { date = d }   // „o 5" po południu znaczy 17
-                else { date = at(1, eveHour) }
-                break
-            }
-        }
-        guard let when = date else { return nil }
-        let words = t.indices.filter { !used.contains($0) }.map { t[$0].raw }
-        return entry(when, words, buzz)
+        let all = tokens(text), buzz = vibration(all)
+        let (date, timed, rest) = When.find(buzz?.rest ?? all, now, calendar, loose: true)
+        guard let date, timed else { return nil }
+        return entry(date, rest.map(\.raw), buzz)
     }
 
     private static func entry(_ date: Date, _ words: [String], _ buzz: (pulses: Int?, rest: [Token])?) -> ReminderEntry {

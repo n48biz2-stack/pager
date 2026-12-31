@@ -17,7 +17,7 @@ enum BandPlan {
         let p = pattern(n), zeros = [UInt8](repeating: 0, count: 10 - p.effects.count)
         return BandWire.frame(19, seq, [1] + p.effects + zeros + [p.again])
     }
-    struct Steps: Equatable { var set: [Int: Want] = [:], clear: [Int] = [], mine: [Int: UInt32] = [:] }
+    struct Steps: Equatable { var set: [Int: Want] = [:], clear: [Int] = [], mine: [Int: UInt32] = [:], skipped = 0 }
     static let slots = 1...6
 
     static func steps(read: [Int: UInt32], mine: [Int: UInt32], want: [Want], now: UInt32) -> Steps {
@@ -27,7 +27,7 @@ enum BandPlan {
         // Blisko cudzego alarmu nic nie wpisuję, bo opaska zagrałaby tylko jeden z nich.
         var next: [Want] = []
         for w in want.sorted(by: { $0.at < $1.at }) where w.at > now + 20 {
-            if foreign.values.contains(where: { abs(Int64($0) - Int64(w.at)) < 180 }) { continue }
+            if foreign.values.contains(where: { abs(Int64($0) - Int64(w.at)) < 180 }) { s.skipped += 1; continue }
             if let l = next.last, w.at - l.at < 60 { continue }
             next.append(w)
         }
