@@ -8,7 +8,7 @@ enum Talk {
     /// Upper A z 28.12.2026, sprzed Pagera.
     static let before = "ua1 90 6,ua2 93 8,ua3 141 6,ua4 0 7,ua5 12.5 12,ua6 17.5 8,ua7 50 11,ua8 23 10,ua9 67 8,ua10 0 18,ua11 0 18"
 
-    enum Plan1 { case say(String), model(String) }
+    enum Plan1: Equatable { case say(String), model(String) }
 
     /// Najlepsza seria każdego ćwiczenia z każdego dnia, od najstarszej.
     static func best(_ lines: [String], calendar: Calendar = .current) -> [Best] {
