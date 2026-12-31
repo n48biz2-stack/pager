@@ -56,13 +56,19 @@ final class Brain: NSObject, ObservableObject, URLSessionDownloadDelegate {
         note("BIELIK: usunięty")
     }
 
+    /// Wczytuje model od razu przy starcie słuchania, żeby pierwsze pytanie nie czekało.
+    func warm() {
+        guard isReady else { return }
+        queue.async { if self.llama == nil { self.llama = Llama(path: Self.file.path); _ = self.llama?.answer("Cześć", limit: 1) } }
+    }
+
     /// Odpowiedź wraca na główny wątek; nil, gdy się nie udało.
-    func answer(_ prompt: String, exact: Bool, _ done: @escaping (String?) -> Void) {
+    func answer(_ prompt: String, _ done: @escaping (String?) -> Void) {
         queue.async {
             let t = Date()
             var loaded = 0.0
             if self.llama == nil { self.llama = Llama(path: Self.file.path); loaded = Date().timeIntervalSince(t) }
-            let said = self.llama?.answer(prompt, exact: exact), took = Date().timeIntervalSince(t), ok = self.llama != nil
+            let said = self.llama?.answer(prompt), took = Date().timeIntervalSince(t), ok = self.llama != nil
             DispatchQueue.main.async {
                 self.note(ok ? String(format: "BIELIK: %.1f s, w tym wczytanie %.1f s, pamięć %d MB", took, loaded, Voice.memory()) : "BŁĄD: Bielik się nie wczytał")
                 done(said)

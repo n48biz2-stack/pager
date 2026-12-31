@@ -3,22 +3,21 @@ import Foundation
 /// Co Pager mówi. Każdy zwrot ma kilka wersji, losowanych tak, żeby ta sama nie padła dwa razy z rzędu.
 /// Zdania nie zdradzają płci mówiącego, a liczby są słowami, bo głos czyta je wtedy naturalnie.
 enum Phrases {
-    enum Kind: String, CaseIterable { case saved, start, alive, noSet, again, which, reps, numbers, giveUp, question, think, noBrain, dunno, noReminder, noTime, nothing, undone, willRemind, remind }
+    enum Kind: String, CaseIterable { case saved, start, alive, noSet, again, which, reps, numbers, giveUp, question, noBrain, dunno, noReminder, noTime, nothing, undone, willRemind, remind }
 
     static let all: [Kind: [String]] = [
         .saved: ["Okej, mam to.", "Jest, zapisane.", "Dobra, wpisane.", "Mam."],
         .start: ["Hej, jestem. Słucham.", "Okej, słucham."],
         .alive: ["Słucham.", "Dalej tu jestem.", "Jestem, słucham."],
         .noSet: ["No, słucham cię.", "Dawaj, co to było?"],
-        .again: ["Czekaj, możesz powtórzyć?", "Hm, powiedz to jeszcze raz."],
+        .again: ["Możesz powtórzyć?", "Powiedz to jeszcze raz."],
         .which: ["Okej, a co to było za ćwiczenie?", "Dobra, a jakie ćwiczenie?"],
         .reps: ["Okej, a na ile razy?", "Dobra, a ile razy?"],
         .numbers: ["Okej, a ile kilo i ile razy?", "Dobra, a jaki ciężar i ile razy?"],
         .giveUp: ["Dobra, spróbujmy za chwilę jeszcze raz."],
-        .question: ["No, słucham cię."],
-        .think: ["Hm, chwila.", "Czekaj, już sprawdzam.", "Moment."],
+        .question: ["Słucham."],
         .noBrain: ["Tego jeszcze nie wiem. Najpierw pobierz Bielika w aplikacji."],
-        .dunno: ["Hm, tego nie wiem.", "Nie mam pojęcia, szczerze."],
+        .dunno: ["Tego nie wiem.", "Nie mam pojęcia."],
         .noReminder: ["Okej, a o czym mam przypomnieć?"],
         .noTime: ["Jasne, tylko powiedz mi jeszcze raz, z godziną."],
         .nothing: ["Nie ma już czego cofnąć."],

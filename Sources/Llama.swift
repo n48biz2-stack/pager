@@ -32,18 +32,16 @@ final class Llama {
 
     deinit { llama_free(ctx); llama_model_free(model); none.deallocate() }
 
-    /// `exact`: zawsze najpewniejsza odpowiedź, do pytań o liczby.
-    func answer(_ prompt: String, exact: Bool, seconds: Double = 15) -> String? {
+    /// Kończy na pierwszym pełnym zdaniu, żeby odpowiedź była szybka.
+    func answer(_ prompt: String, limit: Int = 60, seconds: Double = 12) -> String? {
         var tokens = tokenize(wrap(prompt))
         guard !tokens.isEmpty, tokens.count < 800 else { return nil }
         llama_memory_clear(llama_get_memory(ctx), true)
         guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else { return nil }
         defer { llama_sampler_free(chain) }
-        if exact { llama_sampler_chain_add(chain, llama_sampler_init_greedy()) } else {
-            llama_sampler_chain_add(chain, llama_sampler_init_top_k(40))
-            llama_sampler_chain_add(chain, llama_sampler_init_temp(0.6))
-            llama_sampler_chain_add(chain, llama_sampler_init_dist(UInt32.random(in: 0..<UInt32.max)))
-        }
+        llama_sampler_chain_add(chain, llama_sampler_init_top_k(40))
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(0.6))
+        llama_sampler_chain_add(chain, llama_sampler_init_dist(UInt32.random(in: 0..<UInt32.max)))
         let end = Date().addingTimeInterval(seconds)
         var i = 0
         while i < tokens.count {
@@ -53,10 +51,11 @@ final class Llama {
             i += n
         }
         var bytes: [UInt8] = []
-        for _ in 0..<90 {
+        for _ in 0..<limit {
             var t = llama_sampler_sample(chain, ctx, -1)
             if llama_vocab_is_eog(vocab, t) || Date() > end { break }
             bytes += piece(t)
+            if bytes.count > 12, let l = bytes.last, l == 46 || l == 33 || l == 63 { break }   // . ! ?
             guard llama_decode(ctx, llama_batch_get_one(&t, 1)) == 0 else { break }
         }
         return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -37,9 +37,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     // Dopytywanie: przez kilka sekund po pytaniu odpowiedź nie wymaga hasła.
     private var asking: (before: String, round: Int, until: Date)?
     private var answering = false
-    // Pytanie do Bielika: `thinking` trwa, dopóki nie ma odpowiedzi, `reply` czeka na koniec „chwila".
+    // Pytanie do Bielika: `thinking` trwa, dopóki nie ma odpowiedzi.
     private var thinking = false
-    private var reply: [String]?
     private var questionID = 0
     private var wantsQuestion: Date?     // po „Pager… słucham cię" następne zdanie jest pytaniem
     @Published var lastAnswer = ""       // tylko na ekranie i tylko w pamięci
@@ -129,6 +128,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func begin() {
+        brain.warm()
         running = true
         startedAt = Date()
         lastMinute = Date()
@@ -316,12 +316,15 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         if command == .ask {
             if text.isEmpty {
-                guard quiet > 1.5 else { return }
+                guard quiet > 1 else { return }
                 pending = nil
                 wantsQuestion = .distantPast   // czas liczy się od końca „słucham cię"
                 say(.question)
             } else {
-                guard quiet > 1.5 else { return }
+                // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
+                var ready = false
+                if case .say = Talk.plan(text, lines: saved, preference: preference(), now: Date()) { ready = true }
+                guard quiet > (ready ? 0.7 : 1.2) else { return }
                 pending = nil
                 wantsQuestion = nil
                 question(text)
@@ -361,27 +364,21 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func question(_ text: String) {
         note("PYTANIE (treści nie zapisuję)")
         switch Talk.plan(text, lines: saved, preference: preference(), now: Date()) {
-        case .say(let s):
-            tell(Talk.clean(s).isEmpty ? [s] : s.components(separatedBy: ". ").map { $0.hasSuffix(".") || $0.hasSuffix("?") ? $0 : $0 + "." })
-        case .model(let prompt, let facts, let fallback):
-            guard brain.isReady else {
-                if fallback.isEmpty { if running { say(.noBrain) }; lastAnswer = "Bielik nie jest jeszcze pobrany." } else { tell([fallback]) }
-                return
-            }
+        case .say(let s): tell([s])
+        case .model(let prompt):
+            guard brain.isReady else { lastAnswer = "Bielik nie jest jeszcze pobrany."; if running { say(.noBrain) }; return }
             questionID += 1
             let mine = questionID
             lastAnswer = "Myślę…"
-            if running { thinking = true; reply = nil; say(.think) }
-            brain.answer(prompt, exact: facts != nil) { [weak self] said in
+            // Bez „chwila": cisza jest krótsza niż gadanie o tym, że się myśli.
+            if running { thinking = true; speakingSince = Date(); endTask() }
+            brain.answer(prompt) { [weak self] said in
                 guard let self, mine == self.questionID else { return }
-                var out = said.map(Talk.clean) ?? []
-                if let facts, !out.isEmpty, !Talk.honest(out.joined(separator: " "), facts: facts) { self.note("Bielik podał liczbę spoza danych, biorę zapis"); out = [] }
-                if out.isEmpty { out = [fallback.isEmpty ? Phrases.pick(.dunno) : fallback] }
-                self.lastAnswer = out.joined(separator: " ")
-                guard self.running else { return }
-                self.reply = out
-                // „Chwila" jeszcze trwa: odpowiedź pójdzie po niej, w spoken().
-                if !self.speaking { self.deliver() }
+                self.dropQuestion()
+                var out = Array(Talk.clean(said ?? "").prefix(1))
+                // Liczba, której nie było w pytaniu, jest zmyślona.
+                if !Talk.honest(out.joined(), facts: text) { self.note("Bielik zmyślił liczbę, nie mówię jej"); out = [] }
+                self.tell(out.isEmpty ? [Phrases.pick(.dunno)] : out)
             }
         }
     }
@@ -391,16 +388,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if running { say(lines.map { (text: Phrases.spoken($0.replacingOccurrences(of: " kg", with: " kilo")), keep: false) }) }
     }
 
-    private func deliver() {
-        guard let r = reply else { return }
-        dropQuestion()
-        tell(r)
-    }
-
     private func dropQuestion() {
         questionID += 1
         thinking = false
-        reply = nil
         wantsQuestion = nil
     }
 
@@ -636,10 +626,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func spoken() {
         DispatchQueue.main.async {
             self.speaking = false
-            if self.thinking {
-                if self.reply != nil { self.deliver() }
-                return   // Bielik jeszcze liczy, nasłuch wróci po odpowiedzi
-            }
+            if self.thinking { return }   // Bielik jeszcze liczy, nasłuch wróci po odpowiedzi
             if self.wantsQuestion != nil { self.wantsQuestion = Date().addingTimeInterval(8) }
             if self.asking != nil { self.asking?.until = Date().addingTimeInterval(8) }
             if self.running { self.newTask() }
@@ -668,7 +655,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             asking = nil
         }
 
-        if thinking, !speaking, reply == nil, now.timeIntervalSince(speakingSince) > 25 {
+        if thinking, !speaking, now.timeIntervalSince(speakingSince) > 25 {
             note("Bielik nie odpowiedział na czas")
             dropQuestion()
             say(.dunno)

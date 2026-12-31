@@ -57,7 +57,7 @@ final class Speech {
         guard rms.isFinite, rms > 0 else { return nil }
         let gain = min(0.12 / rms, 0.97 / top)
         var pcm = part.map { Int16(max(-1, min(1, $0 * gain)) * 32767).littleEndian }
-        pcm += [Int16](repeating: 0, count: rate / 6)
+        pcm += [Int16](repeating: 0, count: rate / 14)
         var d = Data()
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
         d.append(Data("RIFF".utf8)); put(UInt32(36 + pcm.count * 2)); d.append(Data("WAVEfmt ".utf8))

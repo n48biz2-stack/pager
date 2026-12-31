@@ -144,16 +144,20 @@ c("Pager zapisz serię przysiad 120 na 5", .set, "przysiad 120 na 5")
 let log = ["2026-12-30 18:00:00 | la1 | Przysiad | 120 x 5", "2026-12-30 18:05:00 | la1 | Przysiad | 120 x 6", "2027-01-04 18:00:00 | ua1 | Wyciskanie na skosie | 92,5 x 5"]
 func plan(_ q: String, _ day: Date) -> String {
     switch Talk.plan(q, lines: log, preference: ["ua", "la", "ub", "lb"], now: day, calendar: cal) {
-    case .say(let s): return "MÓWI " + s
-    case .model(let p, let f, let b): return (f ?? "ROZMOWA") + " || " + b + (p.contains(q) ? "" : " BRAK PYTANIA")
+    case .say(let s): return Phrases.spoken(s)
+    case .model(let p): return "ROZMOWA" + (p.contains(q) ? "" : " BRAK PYTANIA")
     }
 }
-check("skos", plan("ile ostatnio na skosie", d(30, 20)), "Skos 2 dni temu: 90 kg na 6. || Skos, 2 dni temu: 90 kg na 6.")
-check("skos dwa razy", plan("czy na skosie idę do przodu", cal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 12))!), "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5. || Skos, wczoraj: 92,5 kg na 5.")
-check("przysiad", plan("ile zrobiłem dziś w przysiadzie", d(30, 20)), "Przysiad dziś: 120 kg na 6. || Przysiad, dziś: 120 kg na 6.")
-check("brak danych", plan("ile ostatnio w martwym ciągu", d(30, 20)), "MÓWI Martwy ciąg? Nie mam jeszcze żadnej serii.")
-check("dziś", plan("ile dziś zrobiłem serii", d(30, 20)), "MÓWI Dziś masz tak. Przysiad: 120 kg na 6.")
-check("rozmowa", plan("nie chce mi się", d(30, 20)), "ROZMOWA || ")
+let later = cal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 12))!
+check("skos", plan("ile było ostatnio na skosie", d(31, 10)), "Dziewięćdziesiąt na sześć, trzy dni temu.")
+check("skos postęp", plan("czy na skosie idę do przodu", later), "Tak, o dwa i pół kg.")
+check("skos jeden raz", plan("czy na skosie idę do przodu", d(31, 10)), "Mam dopiero jeden trening, dziewięćdziesiąt na sześć.")
+check("rekord", plan("jaki mam rekord na skosie", later), "Dziewięćdziesiąt dwa i pół na pięć.")
+check("kiedy", plan("kiedy robiłem przysiad", d(31, 10)), "Wczoraj, sto dwadzieścia na sześć.")
+check("przysiad", plan("ile zrobiłem dziś w przysiadzie", d(30, 20)), "Sto dwadzieścia na sześć, dziś.")
+check("brak danych", plan("ile ostatnio w martwym ciągu", d(30, 20)), "Martwy ciąg? Nie mam jeszcze żadnej serii.")
+check("dziś", plan("ile dziś zrobiłem serii", d(30, 20)), "Przysiad, sto dwadzieścia na sześć.")
+check("rozmowa", plan("nie chce mi się", d(30, 20)), "ROZMOWA")
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)

@@ -8,7 +8,7 @@ enum Talk {
     /// Upper A z 28.12.2026, sprzed Pagera.
     static let before = "ua1 90 6,ua2 93 8,ua3 141 6,ua4 0 7,ua5 12.5 12,ua6 17.5 8,ua7 50 11,ua8 23 10,ua9 67 8,ua10 0 18,ua11 0 18"
 
-    enum Plan1 { case say(String), model(prompt: String, facts: String?, fallback: String) }
+    enum Plan1 { case say(String), model(String) }
 
     /// Najlepsza seria każdego ćwiczenia z każdego dnia, od najstarszej.
     static func best(_ lines: [String], calendar: Calendar = .current) -> [Best] {
@@ -38,28 +38,36 @@ enum Talk {
         return n <= 0 ? "dziś" : n == 1 ? "wczoraj" : "\(n) dni temu"
     }
 
-    static func amount(_ b: Best) -> String { (b.kg == 0 ? "bez ciężaru" : "\(Parser.show(b.kg)) kg") + " na \(b.reps)" }
+    static func amount(_ b: Best) -> String { (b.kg == 0 ? "bez ciężaru" : Parser.show(b.kg)) + " na \(b.reps)" }
 
+    /// Pytania o serie dostają odpowiedź od razu, prosto z zapisu. Do Bielika idzie tylko zwykła rozmowa.
     static func plan(_ question: String, lines: [String], preference: [String], now: Date, calendar: Calendar = .current) -> Plan1 {
         let words = Parser.tokens(question).map(\.norm), all = best(lines, calendar: calendar).filter { $0.day <= now }
-        let named = Plan.match(words, preference: preference)
-        let numeric = words.contains { w in ["ile", "ostatni", "seri", "rekord", "najwiec", "postep", "przodu", "ciezar", "robilem", "zrobilem"].contains { w.hasPrefix($0) } }
-        let short = "Odpowiedz jednym krótkim zdaniem, tylko z danych. "
-        if let e = named, numeric {
+        func has(_ stems: String...) -> Bool { words.contains { w in stems.contains { w.hasPrefix($0) } } }
+        let growth = has("przodu", "postep", "progres", "poprawi", "lepiej", "wiecej", "rosn", "urosl"), record = has("rekord", "najwiec", "max", "maks"), when = has("kiedy")
+        let asks = growth || record || when || has("ile", "ostatni", "seri", "ciezar", "robilem", "zrobilem", "jaki", "jaka")
+        if asks, let e = Plan.match(words, preference: preference) {
             // Ta sama nazwa bywa w dwóch treningach: bierzemy ten, w którym są dane.
             let name = Plan.spoken(e), same = Plan.all.filter { Plan.spoken($0) == name }.map(\.id)
             let mine = all.filter { $0.id == e.id }, found = mine.isEmpty ? all.filter { same.contains($0.id) } : mine
             guard let last = found.last else { return .say("\(name)? Nie mam jeszcze żadnej serii.") }
-            let facts = found.suffix(3).map { "\(name) \(ago($0.day, now, calendar)): \(amount($0))." }.joined(separator: " ")
-            return .model(prompt: "Dane: \(facts) \(short)\(question)", facts: facts, fallback: "\(name), \(ago(last.day, now, calendar)): \(amount(last)).")
+            if when { return .say(ago(last.day, now, calendar) + ", " + amount(last) + ".") }
+            if record { return .say(amount(found.max { ($0.kg, $0.reps) < ($1.kg, $1.reps) }!) + ".") }
+            if growth {
+                guard found.count > 1 else { return .say("Mam dopiero jeden trening, " + amount(last) + ".") }
+                let prev = found[found.count - 2], kg = last.kg - prev.kg, reps = last.reps - prev.reps
+                if kg != 0 { return .say(kg > 0 ? "Tak, o \(Parser.show(kg)) kg." : "Nie, o \(Parser.show(-kg)) kg mniej niż wcześniej.") }
+                if reps != 0 { return .say("Ciężar ten sam, powtórzeń \(reps > 0 ? "więcej" : "mniej") o \(abs(reps)).") }
+                return .say("Tyle samo co wcześniej, " + amount(last) + ".")
+            }
+            return .say(amount(last) + ", " + ago(last.day, now, calendar) + ".")
         }
-        let today = all.filter { calendar.isDate($0.day, inSameDayAs: now) }
-        if numeric, words.contains(where: { $0.hasPrefix("dzis") }) {
-            guard !today.isEmpty else { return .say("Dziś nie mam jeszcze żadnej serii.") }
-            let list = today.compactMap { b in Plan.find(b.id).map { "\(Plan.spoken($0)): \(amount(b))." } }.joined(separator: " ")
-            return .say("Dziś masz tak. " + list)
+        if asks, has("dzis") {
+            let today = all.filter { calendar.isDate($0.day, inSameDayAs: now) }
+            guard !today.isEmpty else { return .say("Dziś jeszcze nic.") }
+            return .say(today.compactMap { b in Plan.find(b.id).map { "\(Plan.spoken($0)), \(amount(b))." } }.joined(separator: " "))
         }
-        return .model(prompt: "Jesteś Pagerem, moim asystentem na siłowni. Mów krótko i po ludzku, najwyżej dwa zdania. \(question)", facts: nil, fallback: "")
+        return .model("Jesteś Pagerem, moim asystentem na siłowni. Mów po ludzku, jednym krótkim zdaniem. \(question)")
     }
 
     /// Najwyżej dwa zdania, bez działań w nawiasach, gwiazdek i skrótów, których głos nie przeczyta.
