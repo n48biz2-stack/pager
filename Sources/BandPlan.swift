@@ -33,22 +33,31 @@ enum BandPlan {
 
     // MARK: Ramki
 
+    private static func bytes(_ v: UInt32) -> [UInt8] {
+        [UInt8(v & 255), UInt8(v >> 8 & 255), UInt8(v >> 16 & 255), UInt8(v >> 24)]
+    }
     static func read(_ slot: Int, _ seq: UInt8) -> Data { BandWire.frame(67, seq, [4, UInt8(slot)]) }
     static func clear(_ slot: Int, _ seq: UInt8) -> Data { BandWire.frame(69, seq, [2, UInt8(slot)]) }
     /// Zwykłe przypomnienie to dwa impulsy, termin trzy, całość powtórzona raz.
     static func set(_ slot: Int, _ w: Want, _ seq: UInt8) -> Data { frame(slot, w.at, w.term ? BandWire.Buzz.triple.effects : BandWire.Buzz.double.effects, 1, seq) }
     static func frame(_ slot: Int, _ at: UInt32, _ effects: [UInt8], _ again: UInt8, _ seq: UInt8) -> Data {
-        BandWire.frame(66, seq, [4, UInt8(slot)] + (0..<4).map { UInt8(truncatingIfNeeded: at >> (8 * UInt32($0))) } + [0, 0] + effects + [UInt8](repeating: 0, count: 8 - effects.count) + [0, 0, again, 30, 0])
+        var a: [UInt8] = [4, UInt8(slot)]
+        a += bytes(at)
+        a += [0, 0]
+        a += effects
+        a += [UInt8](repeating: 0, count: 8 - effects.count)
+        a += [0, 0, again, 30, 0]
+        return BandWire.frame(66, seq, a)
     }
 
     /// Odpowiedź opaski: polecenie, na który numer, wynik (1 to sukces) i treść.
     static func reply(_ data: Data) -> (command: UInt8, seq: UInt8, result: UInt8, body: [UInt8])? {
         let b = [UInt8](data)
-        guard b.count >= 17, b[0] == 0xAA, b[1] == 1, b[8] == 36, BandWire.crc16(Array(b[0..<6])) == UInt16(b[6]) | UInt16(b[7]) << 8 else { return nil }
+        guard b.count >= 17, b[0] == 0xAA, b[1] == 1, b[8] == 36, BandWire.headOK(b) else { return nil }
         return (b[10], b[11], b[12], Array(b[13..<(b.count - 4)]))
     }
     static func time(_ body: [UInt8]) -> (slot: Int, at: UInt32)? {
         guard body.count >= 21, body[0] == 4 else { return nil }
-        return (Int(body[1]), (0..<4).reduce(0) { $0 | UInt32(body[2 + $1]) << (8 * UInt32($1)) })
+        return (Int(body[1]), BandWire.u32(body, 2))
     }
 }

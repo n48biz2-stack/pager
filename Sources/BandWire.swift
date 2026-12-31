@@ -25,8 +25,19 @@ enum BandWire {
 
     static func event(_ data: Data) -> (id: Int, at: UInt32)? {
         let b = [UInt8](data)
-        guard b.count >= 20, b[0] == 0xAA, b[1] == 1, b[8] == 48, crc16(Array(b[0..<6])) == UInt16(b[6]) | UInt16(b[7]) << 8 else { return nil }
-        return (Int(b[10]) | Int(b[11]) << 8, (0..<4).reduce(0) { $0 | UInt32(b[12 + $1]) << (8 * UInt32($1)) })
+        guard b.count >= 20, b[0] == 0xAA, b[1] == 1, b[8] == 48, headOK(b) else { return nil }
+        let id = Int(b[10]) + Int(b[11]) * 256
+        return (id, u32(b, 12))
+    }
+
+    static func headOK(_ b: [UInt8]) -> Bool {
+        let c = UInt16(b[6]) + UInt16(b[7]) * 256
+        return crc16(Array(b[0..<6])) == c
+    }
+    static func u32(_ b: [UInt8], _ i: Int) -> UInt32 {
+        var v: UInt32 = 0
+        for k in (0..<4).reversed() { v = v << 8 | UInt32(b[i + k]) }
+        return v
     }
 
     static func crc16(_ b: [UInt8]) -> UInt16 {
