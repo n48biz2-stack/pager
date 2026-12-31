@@ -52,7 +52,7 @@ struct Lista: Codable, Equatable {
             guard let f = s.first else { return nil }
             return .add(f.uppercased() + s.dropFirst(), date, timed)
         }
-        let ask = has(["co", "jakie", "jaki", "ile", "kiedy", "czy"])
+        let ask = w.contains { ["co", "jakie", "jaki", "ile", "kiedy", "czy"].contains($0) }
         if ask, has(["lista", "liscie", "zadani", "zadan", "do"]), has(["lista", "liscie", "zadani", "zadan", "zrobieni"]) { return .tasks }
         if ask, has(["termin", "spotka", "plan"]) || (has(["mam"]) && Self.when(t, now, c).0 != nil) {
             let d = Self.when(t, now, c).0
