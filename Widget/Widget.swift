@@ -44,7 +44,7 @@ struct BoardEntryView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 BoardView(board: b, now: entry.date, size: family == .systemLarge ? .large : .medium,
-                          trouble: entry.state.folder || entry.state.keys ? nil : "Podpis: " + entry.state.text) { i, on, label in
+                          trouble: entry.state.board != nil ? nil : "Otwórz Pagera. Stan: " + entry.state.text) { i, on, label in
                     Button(intent: Tick(id: i.id, on: on)) { label }.buttonStyle(.plain)
                 }
             }

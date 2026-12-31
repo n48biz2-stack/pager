@@ -412,7 +412,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             store(b)
         } else if s.board == nil, !b.items.isEmpty { store(b) }
         if b != board { board = b }
-        if s.text != boardLink { boardLink = s.text; note("Tablica: " + s.text); try? s.text.write(to: Self.docs.appendingPathComponent("tablica-stan.txt"), atomically: true, encoding: .utf8) }
+        let state = BoardStore.load()   // jeszcze raz, już po zapisie
+        if state.text != boardLink { boardLink = state.text; note("Tablica: " + state.text); try? state.text.write(to: Self.docs.appendingPathComponent("tablica-stan.txt"), atomically: true, encoding: .utf8) }
     }
 
     private func store(_ b: Board) {
