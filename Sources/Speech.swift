@@ -37,7 +37,9 @@ final class Speech {
     }
 
     /// Ten głos połyka „s” na początku zdania: „sto dwadzieścia” brzmiało jak „to dwadzieścia”. Podwojona litera to naprawia.
-    static func firm(_ s: String) -> String {
+    /// „trz” czyta jak „cz”, więc „trzy” brzmiało jak „czy”. Dłuższe „sz” daje prawdziwe polskie „trz”.
+    static func firm(_ sentence: String) -> String {
+        let s = sentence.replacingOccurrences(of: "trz", with: "tszsz").replacingOccurrences(of: "Trz", with: "Tszsz")
         let c = Array(s.lowercased().prefix(2))
         guard c.count == 2, c[0] == "s", "tłkpwcn".contains(c[1]) else { return s }
         return String(s.first!) + s

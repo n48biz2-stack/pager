@@ -3,7 +3,7 @@ import Foundation
 // Ten sam silnik i te same pliki co w telefonie. Próbka trafia do dziennika, żeby dało się sprawdzić wymowę.
 setvbuf(stdout, nil, _IONBF, 0)
 guard let s = Speech(folder: CommandLine.arguments[1]) else { print("BŁĄD: głos się nie wczytał"); exit(1) }
-let texts = ["Sto dwadzieścia na sześć, trzy dni temu.", "Dziewięćdziesiąt dwa i pół na pięć, wczoraj.", Phrases.all[.reps]![0]]
+let texts = ["Sto dwadzieścia na sześć, trzy dni temu.", "Dziewięćdziesiąt na sześć, trzy dni temu.", Phrases.all[.reps]![0]]
 for (i, text) in texts.enumerated() {
     let t = Date()
     guard let r = s.make(text), r.seconds > 0.4, r.seconds < 9 else { print("BŁĄD: \(text)"); exit(1) }
