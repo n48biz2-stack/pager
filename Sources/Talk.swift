@@ -41,7 +41,7 @@ enum Talk {
     static func amount(_ b: Best) -> String { (b.kg == 0 ? "bez ciężaru" : "\(Parser.show(b.kg)) kg") + " na \(b.reps)" }
 
     static func plan(_ question: String, lines: [String], preference: [String], now: Date, calendar: Calendar = .current) -> Plan1 {
-        let words = Parser.tokens(question).map(\.norm), all = best(lines, calendar: calendar)
+        let words = Parser.tokens(question).map(\.norm), all = best(lines, calendar: calendar).filter { $0.day <= now }
         let named = Plan.match(words, preference: preference)
         let numeric = words.contains { w in ["ile", "ostatni", "seri", "rekord", "najwiec", "postep", "przodu", "ciezar", "robilem", "zrobilem"].contains { w.hasPrefix($0) } }
         let short = "Odpowiedz jednym krótkim zdaniem, tylko z danych. "
