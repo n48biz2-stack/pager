@@ -1,5 +1,6 @@
 import AVFoundation
 import Speech
+import WidgetKit
 import UserNotifications
 
 /// Słucha bez przerwy przez słuchawkę, łapie "zapisz serię", "cofnij serię" i "Pager, przypomnij", zapisuje i odpowiada głosem.
@@ -14,6 +15,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var missed = ""           // ostatnia niezrozumiana seria, tylko na ekranie i tylko w pamięci
     @Published var saved: [String] = []
     @Published var reminders: [Reminder] = []
+    @Published var board = Board()
+    @Published var boardLink = ""
     @Published var log: [String] = []
     @Published var startedAt: Date?
 
@@ -102,6 +105,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         brain.note = { [weak self] in self?.note($0) }
         loadVoices()
         countSamples()
+        loadBoard()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.sync.tick(self.saved)
@@ -329,7 +333,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             } else {
                 // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
                 var ready = false
-                if case .say = Talk.plan(text, lines: saved, preference: preference(), now: Date()) { ready = true }
+                if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
+                else if case .say = Talk.plan(text, lines: saved, preference: preference(), now: Date()) { ready = true }
                 guard quiet > (ready ? 0.7 : 1.2) else { return }
                 pending = nil
                 wantsQuestion = nil
@@ -369,6 +374,12 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Wołane głosem albo z ekranu. Treści pytania i odpowiedzi nie trafiają do dziennika.
     func question(_ text: String) {
         note("PYTANIE (treści nie zapisuję)")
+        loadBoard()
+        if let said = board.said(Parser.tokens(text).map(\.norm), Date()) {
+            if case .mark(let ids, let on) = said { mark(ids, on) }
+            tell([board.answer(said, Date())])
+            return
+        }
         switch Talk.plan(text, lines: saved, preference: preference(), now: Date()) {
         case .say(let s): tell([s])
         case .model(let prompt):
@@ -387,6 +398,35 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 self.tell(out.isEmpty ? [Phrases.pick(.dunno)] : out)
             }
         }
+    }
+
+    // MARK: Tablica dnia
+
+    /// Listę rzeczy przynosi plik tablica.json w folderze aplikacji, odhaczenia są wspólne z widgetem.
+    func loadBoard() {
+        let s = BoardStore.load(), mirror = Self.docs.appendingPathComponent("tablica-kopia.json")
+        var b = s.board ?? (try? JSONDecoder().decode(Board.self, from: Data(contentsOf: mirror))) ?? Board()
+        if let d = try? Data(contentsOf: Self.docs.appendingPathComponent("tablica.json")), let items = try? JSONDecoder().decode([Board.Item].self, from: d), items != b.items {
+            b.items = items
+            b.at = Date()
+            store(b)
+        } else if s.board == nil, !b.items.isEmpty { store(b) }
+        if b != board { board = b }
+        if s.text != boardLink { boardLink = s.text; note("Tablica: " + s.text); try? s.text.write(to: Self.docs.appendingPathComponent("tablica-stan.txt"), atomically: true, encoding: .utf8) }
+    }
+
+    private func store(_ b: Board) {
+        board = b
+        BoardStore.save(b)
+        try? JSONEncoder().encode(b).write(to: Self.docs.appendingPathComponent("tablica-kopia.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func mark(_ ids: [String], _ on: Bool) {
+        loadBoard()   // w międzyczasie mógł coś odhaczyć widget
+        var b = board
+        b.mark(ids, on, Date())
+        store(b)
     }
 
     private func tell(_ lines: [String]) {

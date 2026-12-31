@@ -1,0 +1,64 @@
+import AppIntents
+import SwiftUI
+import WidgetKit
+
+struct Tick: AppIntent {
+    static var title: LocalizedStringResource = "Odhacz"
+    static var isDiscoverable = false
+    @Parameter(title: "Rzecz") var id: String
+    @Parameter(title: "Zrobione") var on: Bool
+    init() {}
+    init(id: String, on: Bool) { self.id = id; self.on = on }
+
+    func perform() async throws -> some IntentResult {
+        if var b = BoardStore.load().board { b.mark([id], on, Date()); BoardStore.save(b) }
+        return .result()
+    }
+}
+
+struct Entry: TimelineEntry { let date: Date; let state: BoardStore.State }
+
+struct Provider: TimelineProvider {
+    func placeholder(in context: Context) -> Entry { Entry(date: Date(), state: .init(board: nil, folder: true, keys: true)) }
+    func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(Entry(date: Date(), state: BoardStore.load())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+        let s = BoardStore.load(), now = Date(), c = Calendar.current
+        let hours = Set([Board.turn] + (s.board?.items.map(\.hour) ?? []))
+        let later = hours.compactMap { c.nextDate(after: now, matching: DateComponents(hour: $0, minute: 0, second: 1), matchingPolicy: .nextTime) }.sorted()
+        completion(Timeline(entries: ([now] + later).map { Entry(date: $0, state: s) }, policy: .atEnd))
+    }
+}
+
+struct BoardEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: Entry
+
+    var body: some View {
+        let b = entry.state.board ?? Board()
+        Group {
+            if family == .accessoryRectangular {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(b.items.isEmpty ? "Tablica" : b.next(entry.date)?.item.name ?? "Komplet").font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                    Text("\(b.done(entry.date).count) z \(b.items.count) dziś").font(.system(size: 15))
+                    ProgressView(value: Double(b.done(entry.date).count), total: Double(max(1, b.items.count)))
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                BoardView(board: b, now: entry.date, size: family == .systemLarge ? .large : .medium,
+                          trouble: entry.state.folder || entry.state.keys ? nil : "Podpis: " + entry.state.text) { i, on, label in
+                    Button(intent: Tick(id: i.id, on: on)) { label }.buttonStyle(.plain)
+                }
+            }
+        }
+        .containerBackground(for: .widget) { BoardView<EmptyView>.ground }
+    }
+}
+
+@main
+struct BoardWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "tablica", provider: Provider()) { BoardEntryView(entry: $0) }
+            .configurationDisplayName("Tablica dnia")
+            .description("Odhaczasz dotknięciem albo głosem.")
+            .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular])
+    }
+}

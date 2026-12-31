@@ -158,6 +158,26 @@ check("przysiad", plan("ile zrobiłem dziś w przysiadzie", d(30, 20)), "Sto dwa
 check("brak danych", plan("ile ostatnio w martwym ciągu", d(30, 20)), "Martwy ciąg? Nie mam jeszcze żadnej serii.")
 check("dziś", plan("ile dziś zrobiłem serii", d(30, 20)), "Przysiad, sto dwadzieścia na sześć.")
 check("rozmowa", plan("nie chce mi się", d(30, 20)), "ROZMOWA")
+// Tablica dnia na zmyślonej liście.
+let board = Board(items: [.init(id: "a", name: "Kwiaty", icon: "", hour: 8, words: [["kwiat"]]), .init(id: "b", name: "Okna rano", icon: "", hour: 10, words: [["okn", "ran"], ["okn"]]),
+                          .init(id: "c", name: "Okna wieczór", icon: "", hour: 20, words: [["okn", "wiecz"], ["okn"]]), .init(id: "d", name: "Gitara", icon: "", hour: 20, words: [["gitar"], ["gral"]])])
+func said(_ t: String, _ day: Date) -> Board.Said? { board.said(Parser.tokens(t).map(\.norm), day, cal) }
+check("tablica wieczór", said("okna zrobione", d(30, 20)), .mark(["c"], true))
+check("tablica rano", said("okna zrobione", d(30, 9)), .mark(["b"], true))
+check("tablica wprost", said("okna rano zrobione", d(30, 21)), .mark(["b"], true))
+check("tablica po północy", said("odhacz okna", d(31, 1)), .mark(["c"], true))
+check("tablica dwie", said("gitara i okna zrobione", d(30, 20)).map { "\($0)" }, "mark([\"c\", \"d\"], true)")
+check("tablica cofnij", said("cofnij gitarę", d(30, 20)), .mark(["d"], false))
+check("tablica wszystko", said("wszystko zrobione", d(30, 12)), .mark(["a", "b"], true))
+check("tablica zostało", said("co mi zostało", d(30, 12)), .left)
+check("tablica nie seria", said("ile zrobiłem na skosie", d(30, 12)), nil)
+check("tablica nie rozmowa", said("lubię kwiaty", d(30, 12)), nil)
+var ticked = board
+ticked.mark(["a", "b"], true, d(29, 12), cal); ticked.mark(["a"], true, d(30, 12), cal)
+check("tablica seria dni", ticked.streak("a", d(30, 12), cal), 2)
+check("tablica seria z wczoraj", ticked.streak("b", d(30, 12), cal), 1)
+check("tablica odpowiedź", Phrases.spoken(ticked.answer(.mark(["a"], true), d(30, 12), cal)), "Jest, kwiaty. Jeden z czterech.")
+check("tablica następna", ticked.next(d(30, 12), cal)?.item.id, "b")
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)

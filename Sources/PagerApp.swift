@@ -39,6 +39,13 @@ struct ContentView: View {
                     if !l.saved.isEmpty { Button("Cofnij ostatnią", role: .destructive) { l.undo() } }
                 }
                 .onChange(of: l.saved.count) { copied = false }
+                Section {
+                    if l.board.items.isEmpty { Text("Czeka na listę rzeczy").foregroundStyle(.secondary) }
+                    ForEach(l.board.items) { i in
+                        Toggle(i.name, isOn: Binding(get: { l.board.done(Date()).contains(i.id) }, set: { l.mark([i.id], $0) }))
+                    }
+                    LabeledContent("Widget", value: l.boardLink)
+                } header: { Text("Tablica dnia") } footer: { Text("Powiedz: Pager, i nazwa rzeczy, zrobione.") }
                 BrainSection(brain: l.brain)
                 Section("Przypomnienia") {
                     if l.reminders.isEmpty { Text("Powiedz: Pager, przypomnij o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
