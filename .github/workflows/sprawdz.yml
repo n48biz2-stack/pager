@@ -1,0 +1,11 @@
+name: sprawdz
+on: { push: { branches: [sprawdz] } }
+permissions: { contents: read }
+jobs:
+  a:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: |
+          ls -d /Applications/Xcode*.app
+          for x in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -2); do echo "== $x"; f=$(ls $x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/WidgetKit.framework/Modules/WidgetKit.swiftmodule/arm64-apple-ios.swiftinterface); grep -n -B6 -A6 'systemExtraLarge' $f | head -80; done
