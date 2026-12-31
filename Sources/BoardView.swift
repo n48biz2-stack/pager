@@ -26,7 +26,15 @@ struct BoardView<Tap: View>: View {
                     }
                     Text(next == nil ? "Dzisiaj" : next!.due ? "Teraz, od \(next!.item.hour):00" : "Następne o \(next!.item.hour):00")
                         .font(.system(size: 15)).foregroundStyle(gray).padding(.top, 2)
-                    Spacer(minLength: 10)
+                    Spacer(minLength: 8)
+                    Text("Ostatnie 14 dni").font(.system(size: 13)).foregroundStyle(gray)
+                    HStack(spacing: 5) {
+                        ForEach(Array(board.past(14, now).enumerated()), id: \.offset) { i, v in
+                            RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.12 + 0.78 * v)).aspectRatio(1, contentMode: .fit)
+                                .overlay { if i == 13 { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white, lineWidth: 2) } }
+                        }
+                    }.padding(.top, 5)
+                    Spacer(minLength: 8)
                 }
                 VStack(spacing: size == .large ? 8 : 0) {
                     ForEach(board.items) { i in

@@ -111,6 +111,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             self.sync.tick(self.saved)
         }
         saved = Self.lines(setsURL)
+        syncGym()
         if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { reminders = r.filter { $0.date > Date() } }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
@@ -412,15 +413,45 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             store(b)
         } else if s.board == nil, !b.items.isEmpty { store(b) }
         if b != board { board = b }
+        if let d = try? Data(contentsOf: Self.docs.appendingPathComponent("tablica-historia.json")), let old = try? JSONDecoder().decode([String: [String]].self, from: d), b.merge(old, Date()) { store(b) }
         let state = BoardStore.load()   // jeszcze raz, już po zapisie
         if state.text != boardLink { boardLink = state.text; note("Tablica: " + state.text); try? state.text.write(to: Self.docs.appendingPathComponent("tablica-stan.txt"), atomically: true, encoding: .utf8) }
+    }
+
+    // MARK: Widget Trening
+
+    /// Bierze serie wpisane w widgecie i oddaje mu świeży stan.
+    func syncGym() {
+        let box = Vault.read("trening-widget", GymInbox.self) ?? GymInbox(), new = box.puts.filter { p in !gymTaken.contains(p.key) }
+        for p in new {
+            guard let e = Plan.find(p.id) else { continue }
+            saved.append("\(Self.stamp(p.at)) | \(e.id) | \(e.name) | \(Parser.show(p.num.kg)) x \(p.num.reps)")
+        }
+        if !new.isEmpty {
+            gymTaken = Array((gymTaken + new.map(\.key)).suffix(100))
+            saved.sort { $0.prefix(19) < $1.prefix(19) }
+            try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            note("Z widgetu: serii \(new.count)")
+            sync.changed()
+        }
+        let spec = (try? JSONDecoder().decode(Gym.Spec.self, from: Data(contentsOf: Self.docs.appendingPathComponent("trening.json")))) ?? Gym.Spec()
+        let g = Export.gym(saved, spec, taken: gymTaken)
+        guard g != gym else { return }
+        gym = g
+        Vault.write("trening", g)
+        WidgetCenter.shared.reloadTimelines(ofKind: "trening")
+    }
+    private var gym = Gym()
+    private var gymTaken: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "serieZWidgetu") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "serieZWidgetu") }
     }
 
     private func store(_ b: Board) {
         board = b
         BoardStore.save(b)
         try? JSONEncoder().encode(b).write(to: Self.docs.appendingPathComponent("tablica-kopia.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "tablica")
     }
 
     func mark(_ ids: [String], _ on: Bool) {
@@ -480,6 +511,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         Self.append(line, to: setsURL)
         saved.append(line)
         sync.changed()
+        syncGym()
         let day = Self.stamp().prefix(10)
         let n = saved.filter { $0.hasPrefix(day) && parts($0).count == 4 && parts($0)[1] == e.id }.count
         note("ZAPISANE: \(e.name) \(amount), seria \(n)")
@@ -492,6 +524,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         note("COFNIĘTE: \(line)")
         sync.changed()
+        syncGym()
         let p = parts(line)
         say(.undone, p.count == 4 ? [(Phrases.spoken("\(Plan.find(p[1]).map(Plan.spoken) ?? p[2]), \(p[3].replacingOccurrences(of: " x ", with: " na "))"), true)] : [])
     }
@@ -804,11 +837,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         Self.append(line, to: logURL)
     }
 
-    private static func stamp() -> String {
+    private static func stamp(_ when: Date = Date()) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "pl_PL")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f.string(from: Date())
+        return f.string(from: when)
     }
 
     private static func date(_ s: String) -> Date? {

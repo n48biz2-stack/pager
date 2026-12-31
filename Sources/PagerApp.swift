@@ -85,7 +85,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Pager")
-            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard() } }
+            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard(); l.syncGym() } }
         }
     }
 }

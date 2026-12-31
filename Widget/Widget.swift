@@ -53,7 +53,6 @@ struct BoardEntryView: View {
     }
 }
 
-@main
 struct BoardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "tablica", provider: Provider()) { BoardEntryView(entry: $0) }
@@ -61,4 +60,59 @@ struct BoardWidget: Widget {
             .description("Odhaczasz dotknięciem albo głosem.")
             .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular])
     }
+}
+
+// MARK: Trening
+
+struct GymAct: AppIntent {
+    static var title: LocalizedStringResource = "Trening"
+    static var isDiscoverable = false
+    @Parameter(title: "Co") var kind: String
+    @Parameter(title: "Ćwiczenie") var id: String
+    @Parameter(title: "Ile") var by: Double
+    init() {}
+    init(_ t: GymTap) { kind = t.kind; id = t.id; by = t.by }
+
+    func perform() async throws -> some IntentResult {
+        guard let g = Vault.read("trening", Gym.self) else { return .result() }
+        var n = GymNow(g, Vault.read("trening-widget", GymInbox.self) ?? GymInbox(), Date())
+        n.act(kind, id, by, Date(), key: UUID().uuidString)
+        Vault.write("trening-widget", n.box)
+        return .result()
+    }
+}
+
+struct GymEntry: TimelineEntry { let date: Date; let now: GymNow }
+
+struct GymProvider: TimelineProvider {
+    private func entry(_ d: Date) -> GymEntry { GymEntry(date: d, now: GymNow(Vault.read("trening", Gym.self) ?? Gym(), Vault.read("trening-widget", GymInbox.self) ?? GymInbox(), d)) }
+    func placeholder(in context: Context) -> GymEntry { GymEntry(date: Date(), now: GymNow(Gym(), GymInbox(), Date())) }
+    func getSnapshot(in context: Context, completion: @escaping (GymEntry) -> Void) { completion(entry(Date())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<GymEntry>) -> Void) {
+        let next = Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: Board.turn, minute: 0, second: 1), matchingPolicy: .nextTime)!
+        completion(Timeline(entries: [entry(Date()), entry(next)], policy: .atEnd))
+    }
+}
+
+struct GymEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: GymEntry
+    var body: some View {
+        GymView(g: entry.now, large: family == .systemLarge) { t, label in Button(intent: GymAct(t)) { label }.buttonStyle(.plain) }
+            .containerBackground(for: .widget) { BoardView<EmptyView>.ground }
+    }
+}
+
+struct GymWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "trening", provider: GymProvider()) { GymEntryView(entry: $0) }
+            .configurationDisplayName("Trening")
+            .description("Serie zapisujesz głosem albo tutaj.")
+            .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+@main
+struct PagerWidgets: WidgetBundle {
+    var body: some Widget { BoardWidget(); GymWidget() }
 }

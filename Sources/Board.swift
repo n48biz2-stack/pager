@@ -50,6 +50,22 @@ struct Board: Codable, Equatable {
         return (i, h >= Double(i.hour))
     }
 
+    /// Ile z listy było zrobione w kolejnych dniach, najstarszy pierwszy. Dzień z przeniesionej historii liczy się, nawet gdy nie wiadomo, co to było.
+    func past(_ n: Int, _ now: Date, _ calendar: Calendar = .current) -> [Double] {
+        (0..<n).reversed().map { k in
+            let d = calendar.date(byAdding: .day, value: -k, to: now)!, c = k == 0 ? done(d, calendar).count : (log[Self.day(d, calendar)] ?? []).count
+            return items.isEmpty ? 0 : min(1, Double(c) / Double(items.count))
+        }
+    }
+
+    /// Dopisuje starą historię tylko tam, gdzie nic jeszcze nie ma, i nigdy do dzisiaj.
+    mutating func merge(_ old: [String: [String]], _ now: Date, _ calendar: Calendar = .current) -> Bool {
+        var changed = false
+        for (d, ids) in old where d < Self.day(now, calendar) && log[d] == nil { log[d] = ids; changed = true }
+        if changed { at = now }
+        return changed
+    }
+
     // MARK: Głos
 
     enum Said: Equatable { case mark([String], Bool), left }
