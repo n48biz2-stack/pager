@@ -29,7 +29,10 @@ struct GymView<Tap: View>: View {
         }
     }
 
-    private func num(_ n: Num, _ r: Gym.Row) -> String { (n.kg == 0 ? (r.body ? "" : "0 ") : Gym.show(n.kg) + " ") + "× \(n.reps)" }
+    private func num(_ n: Num, _ r: Gym.Row) -> String {
+        let kg: String = n.kg == 0 ? (r.body ? "" : "0 ") : Gym.show(n.kg) + " "
+        return kg + "× \(n.reps)"
+    }
     private func full(_ n: Num, _ r: Gym.Row) -> String { (n.kg == 0 && r.body ? "" : Gym.show(n.kg) + " kg ") + "× \(n.reps)" }
     private func name(_ r: Gym.Row) -> String { info[r.id].map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? r.name }
 
@@ -45,20 +48,37 @@ struct GymView<Tap: View>: View {
         }.frame(height: 34)
     }
 
+    // Rozbite na małe kawałki, bo jednego dużego wyrażenia kompilator nie umie policzyć.
     private func card(_ r: Gym.Row) -> some View {
-        let x = info[r.id] ?? Gym.Info(), a = Gym.advice(r, g.today), was = g.before(r), d = g.done(r)
+        let x: Gym.Info = info[r.id] ?? Gym.Info()
         return VStack(alignment: .leading, spacing: 0) {
             head
             Text(name(r)).font(.system(size: 17, weight: .bold)).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 8)
-            Text("\(r.sets) × \(r.lo)–\(r.hi)" + (x.rir.isEmpty ? "" : " · RIR " + x.rir) + (x.rest.isEmpty ? "" : " · przerwa " + x.rest) + (x.tempo.isEmpty ? "" : " · " + x.tempo))
-                .font(.system(size: 13)).foregroundStyle(gray).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 2)
-            HStack(spacing: 12) {
-                pair(d != nil ? "Dziś, seria \(d!.count) z \(r.sets)" : was.map { "Poprzednio · " + String(Int($0.day.suffix(2))!) + "." + $0.day.dropFirst(5).prefix(2) } ?? "Poprzednio", d.map { full($0.last, r) } ?? was.map { full($0.best, r) } ?? (r.start.map { Gym.show($0) + " kg" } ?? "Brak wyniku"))
-                pair(a.1, full(a.0, r))
-            }.padding(.top, 8)
+            Text(meta(r, x)).font(.system(size: 13)).foregroundStyle(gray).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 2)
+            results(r).padding(.top, 8)
             guide(r, x).padding(.vertical, 8)
             controls(r)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func meta(_ r: Gym.Row, _ x: Gym.Info) -> String {
+        var parts: [String] = ["\(r.sets) × \(r.lo)–\(r.hi)"]
+        if !x.rir.isEmpty { parts.append("RIR " + x.rir) }
+        if !x.rest.isEmpty { parts.append("przerwa " + x.rest) }
+        if !x.tempo.isEmpty { parts.append(x.tempo) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func results(_ r: Gym.Row) -> some View {
+        var label = "Poprzednio", value = r.start.map { Gym.show($0) + " kg" } ?? "Brak wyniku"
+        if let d = g.done(r) { label = "Dziś, seria \(d.count) z \(r.sets)"; value = full(d.last, r) }
+        else if let b = g.before(r) {
+            let month = b.day.dropFirst(5).prefix(2), day = Int(b.day.suffix(2)) ?? 0
+            label = "Poprzednio · \(day).\(month)"
+            value = full(b.best, r)
+        }
+        let a = Gym.advice(r, g.today)
+        return HStack(spacing: 12) { pair(label, value); pair(a.1, full(a.0, r)) }
     }
 
     private func pair(_ label: String, _ value: String) -> some View {
