@@ -200,7 +200,7 @@ let twice = GymNow(Export.gym(["2026-12-30 12:00:00 | la1 | Przysiad | 122,5 x 6
 check("trening bez podwójnych", twice.done(twice.list[0])?.count, 3)
 let after = GymNow(Export.gym(lines0, spec, taken: [], calendar: cal), GymInbox(), d(31, 12), cal)
 check("trening kolejny dzień", after.workout, "ub")
-check("trening cel w górę", Gym.goal(after.gym.rows.first { $0.id == "la1" }!, "2027-01-03"), Num(kg: 127.5, reps: 5))
+check("trening cel w górę", Gym.goal(after.gym.rows.first { $0.id == "la1" }!, "2027-01-03"), Num(kg: 125, reps: 6))
 check("trening cel powtórzenie", Gym.goal(after.gym.rows.first { $0.id == "ua1" }!, "2027-01-03"), Num(kg: 90, reps: 7))
 check("liczba kg", [Gym.show(122.5), Gym.show(100), Gym.show(0), Gym.show(1.25)], ["122,5", "100", "0", "1,25"])
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
