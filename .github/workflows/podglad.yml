@@ -1,0 +1,9 @@
+name: podglad
+on: { push: { branches: [podglad] } }
+jobs:
+  p:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc Sources/Board.swift Sources/BoardView.swift Sources/Gym.swift Sources/GymView.swift Sources/Parser.swift Sources/Lista.swift Sources/ListaView.swift Tests/widok/main.swift -o /tmp/widok && /tmp/widok 2>&1
