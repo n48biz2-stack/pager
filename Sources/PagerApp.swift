@@ -53,7 +53,7 @@ struct ContentView: View {
                     }
                     Button("Posłuchaj") { l.sample() }
                 } header: { Text("Głos") } footer: {
-                    Text("Głos „Pager” działa w telefonie bez internetu. Silnik Supertonic 3 (licencja OpenRAIL-M).")
+                    Text("Głos „Pager” działa w telefonie bez internetu. Polski głos Piper „jarvis_wg_glos” (licencja MIT).")
                 }
                 SyncSection(sync: l.sync)
                 Section {

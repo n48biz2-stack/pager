@@ -18,14 +18,14 @@ final class Voice: NSObject, AVAudioPlayerDelegate {
     private var clips: [Int: Data] = [:]
     private var index = 0
     private var player: AVAudioPlayer?
-    private static let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("glos-2")
+    private static let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("glos-3")
 
     func load() {
         queue.async { [weak self] in
             guard let self else { return }
             let t = Date()
             try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: Self.dir.deletingLastPathComponent().appendingPathComponent("glos-1"))
+            try? FileManager.default.removeItem(at: Self.dir.deletingLastPathComponent().appendingPathComponent("glos-2"))
             Self.trim()
             self.speech = Bundle.main.path(forResource: "glos", ofType: nil).flatMap { Speech(folder: $0) }
             let ok = self.speech != nil, took = Date().timeIntervalSince(t), memory = Self.memory()
