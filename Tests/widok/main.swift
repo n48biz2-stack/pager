@@ -21,7 +21,7 @@ MainActor.assumeIsolated {
     let info = Dictionary(uniqueKeysWithValues: gym.rows.map { ($0.id, Gym.Info(name: "Przykładowe ćwiczenie na maszynie", rir: "2/1/0", rest: "3–4 min", tempo: "20X0", note: "Uwaga", how: "Stopy lekko na zewnątrz, brzuch napięty. Zejdź nisko, kolana w linii stóp, i wstań całą stopą.")) })
     let pic: (String, Bool) -> AnyView? = { id, end in NSImage(contentsOfFile: "Widget/Zdjecia/\(id == "la2" ? "la1" : id)_\(end ? 1 : 0).jpg").map { AnyView(Image(nsImage: $0).resizable().scaledToFill()) } }
     var box = GymInbox(); box.day = Board.day(now); box.list = true
-    func out(_ n: String, _ v: some View, _ h: Double) {
+    @MainActor func out(_ n: String, _ v: some View, _ h: Double) {
         let r = ImageRenderer(content: v.padding(16).frame(width: 364, height: h).background(Color(white: 0.12))); r.scale = 2
         print("WIDOK\(n) " + NSBitmapImageRep(cgImage: r.cgImage!).representation(using: .png, properties: [:])!.base64EncodedString())
     }
