@@ -1,0 +1,9 @@
+name: audyt
+on: { push: { branches: [audyt] } }
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc -O Sources/Parser.swift Sources/Phrases.swift Sources/Talk.swift Sources/Board.swift Sources/Gym.swift Sources/GymExport.swift Sources/Lista.swift Sources/BandWire.swift Sources/BandPlan.swift Tests/audyt/main.swift -o /tmp/a && /tmp/a 2>&1
