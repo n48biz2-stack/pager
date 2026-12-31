@@ -12,6 +12,17 @@ enum Vault {
         return try? JSONDecoder().decode(type, from: d)
     }
 
+    enum Look<T> { case value(T), missing, broken(Data), locked }
+    /// Odróżnia brak wpisu od nieczytelnego i od chwilowo niedostępnego, bo tylko brak wolno zastąpić pustym.
+    static func look<T: Decodable>(_ name: String, _ type: T.Type) -> Look<T> {
+        var q = query(name), out: CFTypeRef?
+        q[kSecReturnData as String] = true
+        let r = SecItemCopyMatching(q as CFDictionary, &out)
+        if r == errSecItemNotFound { return .missing }
+        guard r == errSecSuccess, let d = out as? Data else { return .locked }
+        return (try? JSONDecoder().decode(type, from: d)).map { .value($0) } ?? .broken(d)
+    }
+
     @discardableResult static func write<T: Encodable>(_ name: String, _ value: T) -> Bool {
         guard let d = try? JSONEncoder().encode(value) else { return false }
         var r = SecItemUpdate(query(name) as CFDictionary, [kSecValueData as String: d] as CFDictionary)

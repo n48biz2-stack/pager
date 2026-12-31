@@ -72,6 +72,7 @@ struct ContentView: View {
                     Text("Głos „Pager” działa w telefonie bez internetu. Polski głos Piper „jarvis_wg_glos” (licencja MIT).")
                 }
                 BandSection(band: l.band)
+                BackupSection()
                 SyncSection(sync: l.sync)
                 Section {
                     if l.learning {
@@ -88,6 +89,7 @@ struct ContentView: View {
                     Text("Stuknięcie nagrywa 10 próbek po 2,5 sekundy. Tylko wtedy dźwięk jest zapisywany, w folderze „nagrania” na telefonie.")
                 }
                 Section("Dziennik") {
+                    if let e = BoardStore.expires { LabeledContent("Podpis działa do") { Text(e, format: .dateTime.day().month().hour().minute()) } }
                     ShareLink("Wyślij dziennik", item: l.logURL)
                     ShareLink("Wyślij serie", item: l.setsURL)
                     if !l.log.isEmpty { Button("Wyczyść dziennik", role: .destructive) { l.clearLog() } }
@@ -95,7 +97,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Pager")
-            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard(); l.syncGym(); l.loadLista(); l.wrist() } }
+            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard(); l.syncGym(); l.loadLista(); l.wrist(); l.watchSignature(); l.backup() } }
         }
     }
 }

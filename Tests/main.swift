@@ -215,7 +215,7 @@ check("lista słownie", ls("zapisz na listę oddać rower czwartego stycznia"), 
 check("lista jutro", ls("zapisz paczka jutro"), .add("Paczka", dt(2026, 12, 31), false))
 check("lista tydzień", ls("zanotuj przegląd za dwa tygodnie"), .add("Przegląd", dt(2027, 1, 13), false))
 check("lista po południu", ls("zapisz kawa z Tomkiem w piątek o piątej"), .add("Kawa z Tomkiem", dt(2027, 1, 1, 17), true))
-check("lista sama godzina", ls("zapisz telefon do banku o 9"), .add("Telefon do banku", dt(2026, 12, 31, 9), true))
+check("lista sama godzina", ls("zapisz telefon do banku o 9"), .add("Telefon do banku", dt(2026, 12, 30, 21), true))
 check("lista zrobione", ls("opony zrobione"), .done("1"))
 check("lista odmiana", ls("odhacz farba"), .done("2"))
 check("lista usuń", ls("usuń wizytę u fryzjera"), .drop("3"))

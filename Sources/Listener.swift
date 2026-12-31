@@ -67,9 +67,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var pendingChanged = Date()
     private var speaking = false
     private var lastMinute = Date()
-    private var lastHello = Date()
     private var retryAt: Date?
     private var silentWarned = false
+    private var localWarned = false
 
     // Dzielone z wątkiem audio, zawsze pod blokadą.
     private let lock = NSLock()
@@ -127,7 +127,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         saved = Self.lines(setsURL)
         syncGym()
-        defer { loadLista() }   // po przypomnieniach, bo je dopisuje
+        defer { loadLista(); loaded = true; wrist(); watchSignature(); trimLog() }   // po przypomnieniach, bo je dopisuje
         if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { let now = Date(); reminders = r.compactMap { $0.date > now ? $0 : $0.next(now) }.sorted { $0.date < $1.date } }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
@@ -164,12 +164,68 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         running = true
         startedAt = Date()
         lastMinute = Date()
-        lastHello = Date()
         note("START, rozpoznawanie na telefonie: \(recognizer?.supportsOnDeviceRecognition == true ? "tak" : "nie")")
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         restart("start")
         say(.start)
+    }
+
+    // MARK: Podpis i dziennik
+
+    private var loaded = false
+
+    /// Darmowy podpis działa tydzień. Dwa dni i dzień przed końcem przypomina o tym telefon.
+    func watchSignature() {
+        guard let end = BoardStore.expires else { return }
+        let center = UNUserNotificationCenter.current(), c = Calendar.current
+        center.removePendingNotificationRequests(withIdentifiers: ["podpis-1", "podpis-2"])
+        for k in 1...2 {
+            guard let day = c.date(byAdding: .day, value: -k, to: end), let at = c.date(bySettingHour: 12, minute: 0, second: 0, of: day), at > Date(), at < end else { continue }
+            let n = UNMutableNotificationContent()
+            n.title = "Odnów Pagera"
+            n.body = "Przestanie się otwierać " + Lista.say(end, true, at) + ". Wgraj go ponownie z komputera, bez usuwania."
+            n.sound = .default
+            center.add(UNNotificationRequest(identifier: "podpis-\(k)", content: n, trigger: UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSinceNow, repeats: false)))
+        }
+    }
+
+    /// Dziennik trzyma dwa tygodnie, starsze wiersze odpadają.
+    private func trimLog() {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 200_000 else { return }
+        let from = Self.stamp(Date().addingTimeInterval(-14 * 86400)), all = Self.lines(logURL), fresh = all.filter { $0.prefix(19) >= from }
+        guard fresh.count < all.count else { return }
+        try? Data(fresh.map { $0 + "\n" }.joined().utf8).write(to: logURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    // MARK: Kopia zapasowa
+
+    @Published var backupState = Backup.folder == nil ? "nie ma jeszcze folderu" : Backup.lastDate.map { "z " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "jeszcze nie zrobiona"
+
+    func backupTo(_ u: URL) { if Backup.choose(u) { backup(force: true) } else { backupState = "tego folderu nie da się użyć" } }
+
+    func backup(force: Bool = false) {
+        guard loaded, Backup.folder != nil, force || Backup.lastDate.map({ !Calendar.current.isDateInToday($0) }) ?? true else { return }
+        guard !saved.isEmpty || !lista.items.isEmpty || !board.items.isEmpty else { return }   // pustym stanem nie zastępuję dobrej kopii
+        let b = Backup(sets: saved, lista: lista, board: board, reminders: reminders, wrist: UserDefaults.standard.dictionary(forKey: "naReke") as? [String: Bool],
+                       spec: try? Data(contentsOf: Self.docs.appendingPathComponent("trening.json")))
+        do { try b.save(); backupState = "z " + b.made.formatted(date: .abbreviated, time: .shortened); note("KOPIA zrobiona") }
+        catch { backupState = "nie udała się: " + error.localizedDescription; note("BŁĄD kopii: \(error.localizedDescription)") }
+    }
+
+    func restore(_ b: Backup) {
+        reminders.forEach(remove)
+        saved = b.sets
+        _ = writeSets()
+        if let d = b.spec { try? d.write(to: Self.docs.appendingPathComponent("trening.json"), options: .atomic) }
+        if let w = b.wrist { UserDefaults.standard.set(w, forKey: "naReke") }
+        if let x = b.board { store(x) }
+        if let x = b.lista { storeLista(x) }
+        let now = Date()
+        for r in (b.reminders ?? []).compactMap({ $0.date > now ? $0 : $0.next(now) }) { addReminder(r) }
+        syncGym()
+        backupState = "przywrócona z " + b.made.formatted(date: .abbreviated, time: .shortened)
+        note("PRZYWRÓCONE z kopii: serii \(b.sets.count)")
     }
 
     // MARK: Przypomnienia na ręce
@@ -186,7 +242,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Układa najbliższe przypomnienia dla opaski. Ten sam zestaw zawsze daje ten sam plan, więc można to wołać często.
     func wrist() {
-        guard band.on else { return }
+        guard loaded, band.on else { return }
         let now = Date(), daily = board.daily(now, days: 3) { self.onWrist($0) }
         let terms = Set(lista.items.filter { i in i.date != nil && reminders.contains { $0.id == i.id && $0.date < i.date! } }.map(\.id))
         var coming: [(Reminder, Date)] = []
@@ -406,11 +462,17 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func newTask(keepTail: Bool = false) {
         endTask()
         lastText = 0
-        heard = ""
+        if !localWarned { heard = "" }
         guard running, let recognizer, recognizer.isAvailable else { return }
+        // Dźwięk nie może wyjść z telefonu, więc bez polskiego rozpoznawania na miejscu Pager nie słucha.
+        guard recognizer.supportsOnDeviceRecognition else {
+            if !localWarned { localWarned = true; note("BŁĄD: telefon nie ma polskiego rozpoznawania u siebie, nie słucham"); heard = "Brak polskiego rozpoznawania w telefonie. Włącz dyktowanie po polsku w Ustawieniach." }
+            return
+        }
+        localWarned = false
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.shouldReportPartialResults = true
-        r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        r.requiresOnDeviceRecognition = true
         r.contextualStrings = ["zapisz serię", "cofnij serię", "Pager, przypomnij", "Pager, ile ostatnio", "OHP"] + Plan.hints
         lock.lock()
         if keepTail { tail.forEach(r.append) }
@@ -542,8 +604,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         loadLista()
         if let said = lista.said(text, Date()) {
             let answer = lista.answer(said, Date())   // przed zmianą, bo usuniętej rzeczy już nie nazwie
-            apply(said)
-            tell([answer])
+            tell([apply(said) ? answer : "Uwaga, nie udało mi się tego zapisać."])
             return
         }
         switch Talk.plan(text, lines: saved, preference: preference(), now: Date()) {
@@ -571,6 +632,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Listę rzeczy przynosi plik tablica.json w folderze aplikacji, odhaczenia są wspólne z widgetem.
     func loadBoard() {
         let s = BoardStore.load(), mirror = Self.docs.appendingPathComponent("tablica-kopia.json")
+        if s.locked { return }
+        if let d = s.broken { rescue(d, "tablica") }
         var b = s.board ?? (try? JSONDecoder().decode(Board.self, from: Data(contentsOf: mirror))) ?? Board()
         if let d = try? Data(contentsOf: Self.docs.appendingPathComponent("tablica.json")), let items = try? JSONDecoder().decode([Board.Item].self, from: d), items != b.items {
             b.items = items
@@ -590,7 +653,16 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Wspólna z widgetem. Pierwsze rzeczy przynosi plik lista.json z komputera, każda tylko raz.
     func loadLista() {
-        var l = Vault.read("lista", Lista.self) ?? (try? JSONDecoder().decode(Lista.self, from: Data(contentsOf: Self.listaCopy))) ?? Lista()
+        var l: Lista
+        switch Vault.look("lista", Lista.self) {
+        case .value(let v): l = v
+        case .locked: return   // chwilowo niedostępne, więc niczego nie zastępuję
+        case .broken(let d): rescue(d, "lista"); fallthrough
+        case .missing:
+            let copy = try? Data(contentsOf: Self.listaCopy), old = copy.flatMap { try? JSONDecoder().decode(Lista.self, from: $0) }
+            if old == nil, let copy { rescue(copy, "lista-kopia") }
+            l = old ?? Lista()
+        }
         let old = l
         if let d = try? Data(contentsOf: Self.docs.appendingPathComponent("lista.json")), let new = try? Self.isoIn.decode([Lista.Item].self, from: d) { l.merge(new).forEach(alarm) }
         l.clean(Date())
@@ -599,16 +671,30 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         for i in l.items where i.done != nil && reminders.contains(where: { $0.id == i.id }) { silence(i.id) }
     }
 
-    private func storeLista(_ l: Lista) {
+    /// Nieczytelny zapis zostaje w folderze aplikacji, żeby dało się go odzyskać.
+    private func rescue(_ d: Data, _ name: String) {
+        let u = Self.docs.appendingPathComponent("nieczytelne-\(name).json")
+        guard (try? Data(contentsOf: u)) != d else { return }
+        try? d.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        note("UWAGA: nieczytelny zapis \(name), odłożony na bok")
+    }
+
+    @discardableResult private func storeLista(_ l: Lista) -> Bool {
         lista = l
-        Vault.write("lista", l)
+        let ok = Vault.write("lista", l)
+        defer { if !ok { note("BŁĄD: Lista niezapisana") } }
         try? JSONEncoder().encode(l).write(to: Self.listaCopy, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         WidgetCenter.shared.reloadTimelines(ofKind: "lista")
+        return ok
     }
 
     /// Termin z godziną przypomina o sobie 30 minut wcześniej, całodniowy o 9:00.
     private func alarm(_ i: Lista.Item) {
         guard let d = i.date else { return }
+        if let own = i.remind {   // „przypomnij o 17" wraca na 17, a nie pół godziny wcześniej
+            if own > Date() { addReminder(Reminder(id: i.id, date: own, text: i.text, pulses: i.pulses)) }
+            return
+        }
         var at = i.timed ? d.addingTimeInterval(-1800) : Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: d)!
         if at <= Date(), i.timed { at = d }
         guard at > Date() else { return }
@@ -619,11 +705,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func silence(_ id: String) { if let r = reminders.first(where: { $0.id == id }) { remove(r) } }
 
     /// Wpis wpisany palcem w aplikacji, rozumiany tak samo jak mówiony.
-    func addToLista(_ text: String) { if repeating("zapisz " + text) || vibrate(text) { return }; if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
-    func toggleLista(_ id: String) { loadLista(); apply(lista.items.first { $0.id == id }?.done == nil ? .done(id) : .undo(id)) }
-    func dropLista(_ id: String) { loadLista(); apply(.drop(id)) }
+    func addToLista(_ text: String) { if repeating("zapisz " + text) || vibrate(text) { return }; if let s = lista.said("zapisz " + text, Date()) { _ = apply(s) } }
+    func toggleLista(_ id: String) { loadLista(); _ = apply(lista.items.first { $0.id == id }?.done == nil ? .done(id) : .undo(id)) }
+    func dropLista(_ id: String) { loadLista(); _ = apply(.drop(id)) }
 
-    private func apply(_ s: Lista.Said) {
+    private func apply(_ s: Lista.Said) -> Bool {
         var l = lista
         switch s {
         case .add(let t, let d, let timed):
@@ -632,14 +718,19 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             alarm(i)
         case .done(let id): l.toggle(id, Date()); silence(id)
         case .undo(let id): l.toggle(id, Date()); if let i = l.items.first(where: { $0.id == id }) { alarm(i) }
+        case .restore(let id): l.restore(id); if let i = l.items.first(where: { $0.id == id }), i.done == nil { alarm(i) }
         case .drop(let id): l.remove(id); silence(id)
-        default: return
+        default: return true
         }
-        storeLista(l)
         note("LISTA zmieniona (treści nie zapisuję)")
+        return storeLista(l)
     }
 
     // MARK: Widget Trening
+
+    private func writeSets() -> Bool {
+        (try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+    }
 
     /// Bierze serie wpisane w widgecie i oddaje mu świeży stan.
     func syncGym() {
@@ -649,9 +740,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             saved.append("\(Self.stamp(p.at)) | \(e.id) | \(e.name) | \(Parser.show(p.num.kg)) x \(p.num.reps)")
         }
         if !new.isEmpty {
-            gymTaken = Array((gymTaken + new.map(\.key)).suffix(100))
             saved.sort { $0.prefix(19) < $1.prefix(19) }
-            try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            guard writeSets() else { saved = Self.lines(setsURL); note("BŁĄD: serie z widgetu niezapisane, spróbuję później"); return }
+            gymTaken = box.received(gymTaken + new.map(\.key))
             note("Z widgetu: serii \(new.count)")
             sync.changed()
         }
@@ -732,7 +823,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         missed = ""
         let amount = "\(Parser.show(entry.kg)) x \(entry.reps)"
         let line = "\(Self.stamp()) | \(e.id) | \(e.name) | \(amount)"
-        Self.append(line, to: setsURL)
+        guard Self.append(line, to: setsURL) else { note("BŁĄD: seria niezapisana"); say(.lost); return }
         saved.append(line)
         sync.changed()
         syncGym()
@@ -746,7 +837,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func undo() {
         guard let line = saved.last else { say(.nothing); return }
         saved.removeLast()
-        try? Data(saved.map { $0 + "\n" }.joined().utf8).write(to: setsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        _ = writeSets()
         note("COFNIĘTE: \(line)")
         sync.changed()
         syncGym()
@@ -771,14 +862,15 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text, pulses: entry.pulses)
         loadLista()
         var l = lista
-        l.items.append(Lista.Item(id: r.id, text: entry.text.prefix(1).uppercased() + entry.text.dropFirst(), date: entry.date, timed: true))   // widać je też w widgecie
-        storeLista(l)
+        l.items.append(Lista.Item(id: r.id, text: entry.text.prefix(1).uppercased() + entry.text.dropFirst(), date: entry.date, timed: true, remind: entry.date, pulses: entry.pulses, quick: entry.date.timeIntervalSinceNow < 3 * 3600))   // widać je też w widgecie
+        let kept = storeLista(l)
         addReminder(r)
         let when = Lista.say(r.date, true, Date())
         note("PRZYPOMNIENIE \(when)")
         var parts = [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)]
         if let n = entry.pulses { parts.append((band.on ? "Zawibruję " + Self.times[n - 1] + "." : "Opaska jest wyłączona, więc dam znać tylko w telefonie.", true)) }
         guard running else { return }
+        if !kept { parts.append((Phrases.pick(.lost), true)) }
         say(.willRemind, parts)
     }
     private static let times = ["raz", "dwa razy", "trzy razy", "cztery razy", "pięć razy", "sześć razy"]
@@ -859,7 +951,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         reminders.removeAll { $0.id == r.id }
         storeReminders()
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [r.id] + (0...7).map { r.id + "-\($0)" })
-        note("USUNIĘTE przypomnienie: \(r.text)")
+        note("USUNIĘTE przypomnienie (treści nie zapisuję)")
     }
 
     private func storeReminders() {
@@ -873,7 +965,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         reminders.removeFirst()
         if let n = r.next(Date()) { reminders.append(n); reminders.sort { $0.date < $1.date } }
         storeReminders()
-        note("PRZYPOMINAM: \(r.text)")
+        // Po kwadransie jest za późno na głos: rzecz czeka na Liście jako zaległa.
+        guard Date().timeIntervalSince(r.date) < 900 else { note("PRZYPOMNIENIE minęło bez słuchania"); return }
+        note("PRZYPOMINAM (treści nie zapisuję)")
         // Termin ma trzy impulsy, zwykłe przypomnienie dwa.
         // Jeśli przypomnienie siedzi w opasce, zawibrowała już sama.
         if band.holds(r.date) || band.justRang {} else if let n = r.pulses { band.buzz(times: n) } else { band.buzz(lista.items.contains { $0.id == r.id && ($0.date ?? r.date) > r.date } ? .triple : .double) }
@@ -1082,10 +1176,6 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             lock.unlock()
             note("żyje, najgłośniej \(Int(loudest)) dB, \(input)")
         }
-        if now.timeIntervalSince(lastHello) >= 600, pending == nil, asking == nil, !speaking, !learning, !thinking {
-            lastHello = now
-            say(.alive)
-        }
     }
 
     @objc private func interrupted(_ n: Notification) {
@@ -1155,15 +1245,15 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    private static func append(_ line: String, to url: URL) {
+    @discardableResult private static func append(_ line: String, to url: URL) -> Bool {
         let data = Data((line + "\n").utf8)
-        if let h = try? FileHandle(forWritingTo: url) {
-            defer { try? h.close() }
-            _ = try? h.seekToEnd()
-            try? h.write(contentsOf: data)
-        } else {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             // Domyślna ochrona blokuje pliki przy zablokowanym ekranie, a tu zapisujemy właśnie wtedy.
-            try? data.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
+            return (try? data.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)) != nil
         }
+        // Gdy pliku nie da się otworzyć, lepiej nie zapisać jednej linii, niż zastąpić nią całą historię.
+        guard let h = try? FileHandle(forWritingTo: url) else { return false }
+        defer { try? h.close() }
+        return (try? h.seekToEnd()) != nil && (try? h.write(contentsOf: data)) != nil
     }
 }

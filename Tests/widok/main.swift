@@ -29,7 +29,7 @@ MainActor.assumeIsolated {
     out("3", GymView(g: GymNow(gym, GymInbox(), now), size: .large, info: info, photo: pic) { _, l in l }, 382)
     out("4", GymView(g: GymNow(gym, box, now), size: .large, info: info, photo: pic) { _, l in l }, 382)
     out("5", GymView(g: GymNow(gym, GymInbox(), now), size: .tall, info: info, photo: pic) { _, l in l }, 590)
-    let li = Lista(items: [.init(id: "1", text: "Zmienić opony"), .init(id: "2", text: "Kupić farbę do pokoju"), .init(id: "3", text: "Oddać rower"), .init(id: "4", text: "Znaleźć hydraulika na czwartek"), .init(id: "5", text: "Wizyta", date: now.addingTimeInterval(86400 * 4), timed: true),
+    let li = Lista(items: [.init(id: "0", text: "Oddać książkę", date: now.addingTimeInterval(-86400), timed: true), .init(id: "1", text: "Zmienić opony"), .init(id: "2", text: "Kupić farbę do pokoju"), .init(id: "3", text: "Oddać rower"), .init(id: "4", text: "Znaleźć hydraulika na czwartek"), .init(id: "5", text: "Wizyta", date: now.addingTimeInterval(86400 * 4), timed: true),
                            .init(id: "6", text: "Przegląd auta", date: now.addingTimeInterval(86400 * 25)), .init(id: "7", text: "Spotkanie", date: now.addingTimeInterval(3600), timed: true)])
     out("6", ListaView(l: li, now: now, large: false) { _, _, l in l }, 170)
     out("7", ListaView(l: li, now: now, large: true) { _, _, l in l }, 382)

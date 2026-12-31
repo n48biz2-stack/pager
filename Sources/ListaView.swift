@@ -41,15 +41,19 @@ struct ListaView<Tap: View>: View {
     private func when(_ i: Lista.Item) -> String {
         let c = Calendar.current, p = c.dateComponents([.day, .month, .hour, .minute], from: i.date!)
         let n = c.dateComponents([.day], from: c.startOfDay(for: now), to: c.startOfDay(for: i.date!)).day!
-        let day = n == 0 ? "dziś" : n == 1 ? "jutro" : "\(p.day!) " + ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"][p.month! - 1]
+        let day = n == -1 ? "wczoraj" : n == 0 ? "dziś" : n == 1 ? "jutro" : "\(p.day!) " + ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"][p.month! - 1]
         return day + (i.timed ? String(format: ", %d:%02d", p.hour!, p.minute!) : n > 1 ? ", za \(n) dni" : "")
     }
 
     private func row(_ i: Lista.Item) -> some View {
         HStack(spacing: 10) {
             Image(systemName: i.done == nil ? "circle" : "checkmark.circle.fill").font(.system(size: 19, weight: .semibold))
-            Text(i.text).font(.system(size: 14, weight: .semibold)).lineLimit(large ? 2 : 1).minimumScaleFactor(0.75)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(i.text).font(.system(size: 14, weight: .semibold)).lineLimit(large && i.date == nil ? 2 : 1).minimumScaleFactor(0.75)
+                if i.date != nil { Text("zaległe, " + when(i)).font(.system(size: 11)).foregroundStyle(gray).lineLimit(1) }
+            }
             Spacer(minLength: 0)
         }.foregroundStyle(i.done == nil ? ink : gray).frame(height: large ? 44 : 35).contentShape(Rectangle())
+            .accessibilityElement(children: .combine).accessibilityValue(i.done == nil ? "do zrobienia" : "zrobione")
     }
 }

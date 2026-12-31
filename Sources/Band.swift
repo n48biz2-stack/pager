@@ -60,6 +60,8 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
     @Published private(set) var stored: [Date] = []      // co opaska naprawdę potwierdziła
     @Published private(set) var storing = ""
     var fired: () -> Void = {}
+    private var planned = false   // dopóki przypomnienia się nie wczytają, opaski nie ruszam, bo pusty plan by ją wyczyścił
+    private var skipped = 0
     private var want: [BandPlan.Want] = [], read: [Int: UInt32] = [:], asked: [UInt8: Int] = [:], writes: Set<UInt8> = []
     private var phase = 0, busySince = Date.distantPast, again = false, alarmAt = Date.distantPast
     private var mine: [Int: UInt32] {
@@ -70,11 +72,11 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
     var justRang: Bool { Date().timeIntervalSince(alarmAt) < 90 }
     func holds(_ d: Date) -> Bool { mine.values.contains(UInt32(d.timeIntervalSince1970)) }
 
-    func plan(_ w: [BandPlan.Want]) { want = w; sync() }
+    func plan(_ w: [BandPlan.Want]) { want = w; planned = true; sync() }
 
     /// Najpierw odczyt wszystkich alarmów, potem tylko potrzebne zmiany, na końcu odczyt na potwierdzenie.
     private func sync() {
-        guard on, ready else { return }
+        guard on, ready, planned else { return }
         guard phase == 0 || Date().timeIntervalSince(busySince) > 30 else { again = true; return }
         again = false
         ask(1)
@@ -105,6 +107,7 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
         guard !read.isEmpty else { phase = 0; storing = "opaska nie oddaje alarmów"; note("OPASKA: " + storing); return }
         if read.count < 6 { note("OPASKA: odczytane alarmy \(read.keys.sorted())") }
         let s = BandPlan.steps(read: read, mine: mine, want: want, now: now)
+        skipped = s.skipped
         guard !s.set.isEmpty || !s.clear.isEmpty else { mine = s.mine; confirm(); return }
         // Zapamiętane przed wysłaniem, żeby po zerwaniu połączenia nie wziąć własnego alarmu za cudzy.
         mine = mine.merging(s.mine) { $1 }
@@ -118,7 +121,7 @@ final class Band: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeriph
         let have = mine.filter { read[$0.key] == $0.value && $0.value > now }
         mine = have
         stored = have.values.sorted().map { Date(timeIntervalSince1970: Double($0)) }
-        let s = want.isEmpty ? "brak przypomnień" : "zapisane: \(have.count)"
+        let s = want.isEmpty ? "brak przypomnień" : "zapisane: \(have.count)" + (skipped > 0 ? ", tuż przy budziku: \(skipped), tylko w telefonie" : "")
         if s != storing { storing = s; note("OPASKA: " + s) }
         if again { sync() }
     }
