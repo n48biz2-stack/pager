@@ -18,9 +18,19 @@ MainActor.assumeIsolated {
         let rep = NSBitmapImageRep(cgImage: r.cgImage!)
         print("WIDOK\(n) " + rep.representation(using: .png, properties: [:])!.base64EncodedString())
     }
-    for (n, large, h) in [("2", false, 170.0), ("3", true, 382.0)] {
-        let v = GymView(g: GymNow(gym, GymInbox(), now), large: large) { _, l in l }.padding(16).frame(width: 364, height: h).background(Color(white: 0.12))
-        let r = ImageRenderer(content: v); r.scale = 2
+    let info = Dictionary(uniqueKeysWithValues: gym.rows.map { ($0.id, Gym.Info(name: "Przykładowe ćwiczenie na maszynie", rir: "2/1/0", rest: "3–4 min", tempo: "20X0", note: "Uwaga", how: "Stopy lekko na zewnątrz, brzuch napięty. Zejdź nisko, kolana w linii stóp, i wstań całą stopą.")) })
+    let pic: (String, Bool) -> AnyView? = { id, end in NSImage(contentsOfFile: "Widget/Zdjecia/\(id == "la2" ? "la1" : id)_\(end ? 1 : 0).jpg").map { AnyView(Image(nsImage: $0).resizable().scaledToFill()) } }
+    var box = GymInbox(); box.day = Board.day(now); box.list = true
+    func out(_ n: String, _ v: some View, _ h: Double) {
+        let r = ImageRenderer(content: v.padding(16).frame(width: 364, height: h).background(Color(white: 0.12))); r.scale = 2
         print("WIDOK\(n) " + NSBitmapImageRep(cgImage: r.cgImage!).representation(using: .png, properties: [:])!.base64EncodedString())
     }
+    out("2", GymView(g: GymNow(gym, GymInbox(), now), size: .medium, info: info, photo: pic) { _, l in l }, 170)
+    out("3", GymView(g: GymNow(gym, GymInbox(), now), size: .large, info: info, photo: pic) { _, l in l }, 382)
+    out("4", GymView(g: GymNow(gym, box, now), size: .large, info: info, photo: pic) { _, l in l }, 382)
+    out("5", GymView(g: GymNow(gym, GymInbox(), now), size: .tall, info: info, photo: pic) { _, l in l }, 590)
+    let li = Lista(items: [.init(id: "1", text: "Zmienić opony"), .init(id: "2", text: "Kupić farbę do pokoju"), .init(id: "3", text: "Oddać rower"), .init(id: "4", text: "Znaleźć hydraulika na czwartek"), .init(id: "5", text: "Wizyta", date: now.addingTimeInterval(86400 * 4), timed: true),
+                           .init(id: "6", text: "Przegląd auta", date: now.addingTimeInterval(86400 * 25)), .init(id: "7", text: "Spotkanie", date: now.addingTimeInterval(3600), timed: true)])
+    out("6", ListaView(l: li, now: now, large: false) { _, _, l in l }, 170)
+    out("7", ListaView(l: li, now: now, large: true) { _, _, l in l }, 382)
 }

@@ -17,6 +17,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var reminders: [Reminder] = []
     @Published var board = Board()
     @Published var boardLink = ""
+    @Published var lista = Lista()
     @Published var log: [String] = []
     @Published var startedAt: Date?
 
@@ -112,6 +113,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         saved = Self.lines(setsURL)
         syncGym()
+        defer { loadLista() }   // po przypomnieniach, bo je dopisuje
         if let d = try? Data(contentsOf: remindersURL), let r = try? JSONDecoder().decode([Reminder].self, from: d) { reminders = r.filter { $0.date > Date() } }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
@@ -335,6 +337,9 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 // Na pytanie o serie odpowiedź już jest, więc wystarczy krótka cisza.
                 var ready = false
                 if board.said(Parser.tokens(text).map(\.norm), Date()) != nil { ready = true }
+                else if let s = lista.said(text, Date()) {
+                    if case .add = s { guard quiet > 1.8 else { return } } else { ready = true }   // przy zapisywaniu często ktoś jeszcze dopowiada
+                }
                 else if case .say = Talk.plan(text, lines: saved, preference: preference(), now: Date()) { ready = true }
                 guard quiet > (ready ? 0.7 : 1.2) else { return }
                 pending = nil
@@ -381,6 +386,13 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             tell([board.answer(said, Date())])
             return
         }
+        loadLista()
+        if let said = lista.said(text, Date()) {
+            let answer = lista.answer(said, Date())   // przed zmianą, bo usuniętej rzeczy już nie nazwie
+            apply(said)
+            tell([answer])
+            return
+        }
         switch Talk.plan(text, lines: saved, preference: preference(), now: Date()) {
         case .say(let s): tell([s])
         case .model(let prompt):
@@ -418,6 +430,62 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if state.text != boardLink { boardLink = state.text; note("Tablica: " + state.text); try? state.text.write(to: Self.docs.appendingPathComponent("tablica-stan.txt"), atomically: true, encoding: .utf8) }
     }
 
+    // MARK: Lista
+
+    private static let listaCopy = Listener.docs.appendingPathComponent("lista-kopia.json")
+    private static let isoIn: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+
+    /// Wspólna z widgetem. Pierwsze rzeczy przynosi plik lista.json z komputera, każda tylko raz.
+    func loadLista() {
+        var l = Vault.read("lista", Lista.self) ?? (try? JSONDecoder().decode(Lista.self, from: Data(contentsOf: Self.listaCopy))) ?? Lista()
+        let old = l
+        if let d = try? Data(contentsOf: Self.docs.appendingPathComponent("lista.json")), let new = try? Self.isoIn.decode([Lista.Item].self, from: d) { l.merge(new).forEach(alarm) }
+        l.clean(Date())
+        if l != old { storeLista(l) } else if l != lista { lista = l }
+        // Odhaczone w widgecie nie mają już o czym przypominać.
+        for i in l.items where i.done != nil && reminders.contains(where: { $0.id == i.id }) { silence(i.id) }
+    }
+
+    private func storeLista(_ l: Lista) {
+        lista = l
+        Vault.write("lista", l)
+        try? JSONEncoder().encode(l).write(to: Self.listaCopy, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        WidgetCenter.shared.reloadTimelines(ofKind: "lista")
+    }
+
+    /// Termin z godziną przypomina o sobie 30 minut wcześniej, całodniowy o 9:00.
+    private func alarm(_ i: Lista.Item) {
+        guard let d = i.date else { return }
+        var at = i.timed ? d.addingTimeInterval(-1800) : Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: d)!
+        if at <= Date(), i.timed { at = d }
+        guard at > Date() else { return }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        addReminder(Reminder(id: i.id, date: at, text: i.text + (i.timed && at < d ? ", o " + f.string(from: d) : "")))
+    }
+    private func silence(_ id: String) { if let r = reminders.first(where: { $0.id == id }) { remove(r) } }
+
+    /// Wpis wpisany palcem w aplikacji, rozumiany tak samo jak mówiony.
+    func addToLista(_ text: String) { if let s = lista.said("zapisz " + text, Date()) { apply(s) } }
+    func toggleLista(_ id: String) { loadLista(); apply(lista.items.first { $0.id == id }?.done == nil ? .done(id) : .undo(id)) }
+    func dropLista(_ id: String) { loadLista(); apply(.drop(id)) }
+
+    private func apply(_ s: Lista.Said) {
+        var l = lista
+        switch s {
+        case .add(let t, let d, let timed):
+            let i = Lista.Item(id: UUID().uuidString, text: t, date: d, timed: timed)
+            l.items.append(i)
+            alarm(i)
+        case .done(let id): l.toggle(id, Date()); silence(id)
+        case .undo(let id): l.toggle(id, Date()); if let i = l.items.first(where: { $0.id == id }) { alarm(i) }
+        case .drop(let id): l.remove(id); silence(id)
+        default: return
+        }
+        storeLista(l)
+        note("LISTA zmieniona (treści nie zapisuję)")
+    }
+
     // MARK: Widget Trening
 
     /// Bierze serie wpisane w widgecie i oddaje mu świeży stan.
@@ -436,12 +504,14 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         let spec = (try? JSONDecoder().decode(Gym.Spec.self, from: Data(contentsOf: Self.docs.appendingPathComponent("trening.json")))) ?? Gym.Spec()
         let g = Export.gym(saved, spec, taken: gymTaken)
+        if spec.info != opis, !spec.info.isEmpty { opis = spec.info; Vault.write("trening-opis", opis); gym = Gym() }
         guard g != gym else { return }
         gym = g
         Vault.write("trening", g)
         WidgetCenter.shared.reloadTimelines(ofKind: "trening")
     }
     private var gym = Gym()
+    private var opis: [String: Gym.Info] = [:]
     private var gymTaken: [String] {
         get { UserDefaults.standard.stringArray(forKey: "serieZWidgetu") ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: "serieZWidgetu") }
@@ -544,6 +614,20 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             return
         }
         let r = Reminder(id: UUID().uuidString, date: entry.date, text: entry.text)
+        loadLista()
+        var l = lista
+        l.items.append(Lista.Item(id: r.id, text: entry.text.prefix(1).uppercased() + entry.text.dropFirst(), date: entry.date, timed: true))   // widać je też w widgecie
+        storeLista(l)
+        addReminder(r)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "pl_PL")
+        f.dateFormat = "HH:mm"
+        let when = (Calendar.current.isDateInToday(r.date) ? "o " : "jutro o ") + f.string(from: r.date)
+        note("PRZYPOMNIENIE \(when)")
+        say(.willRemind, [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)])
+    }
+
+    private func addReminder(_ r: Reminder) {
         reminders.append(r)
         reminders.sort { $0.date < $1.date }
         storeReminders()
@@ -553,12 +637,6 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         c.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, r.date.timeIntervalSinceNow), repeats: false)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: r.id, content: c, trigger: trigger))
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "pl_PL")
-        f.dateFormat = "HH:mm"
-        let when = (Calendar.current.isDateInToday(r.date) ? "o " : "jutro o ") + f.string(from: r.date)
-        note("PRZYPOMNIENIE \(when): \(r.text)")
-        say(.willRemind, [(Phrases.spoken(when), true), (Phrases.spoken(r.text), false)])
     }
 
     func remove(_ r: Reminder) {

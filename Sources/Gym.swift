@@ -10,7 +10,17 @@ struct Gym: Codable, Equatable {
         var start: Double?, startReps: Int?
         var days: [Day] = []        // najwyżej 4 ostatnie
     }
-    struct Spec: Codable { var plan: [String: [Int]] = [:], start: [String: [Double?]] = [:] }
+    struct Info: Codable, Equatable { var name = "", rir = "", rest = "", tempo = "", warm = false, note = "", how = "" }
+    struct Spec: Codable {
+        var plan: [String: [Int]] = [:], start: [String: [Double?]] = [:], info: [String: Info] = [:]
+        init() {}
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            plan = try c.decodeIfPresent([String: [Int]].self, forKey: .plan) ?? [:]
+            start = try c.decodeIfPresent([String: [Double?]].self, forKey: .start) ?? [:]
+            info = try c.decodeIfPresent([String: Info].self, forKey: .info) ?? [:]
+        }
+    }
     var rows: [Row] = []
     var last = "ua"                 // ostatnio ćwiczony trening
     var lastDay = ""
@@ -35,20 +45,23 @@ struct Gym: Codable, Equatable {
     }
 
     /// Co wpisać dziś: powyżej zakresu ciężar w górę, w zakresie powtórzenie więcej, dwa razy poniżej ciężar w dół, po 3 tygodniach lżej.
-    static func goal(_ r: Row, _ today: String) -> Num {
+    static func goal(_ r: Row, _ today: String) -> Num { advice(r, today).0 }
+
+    /// Sugestia i krótki powód.
+    static func advice(_ r: Row, _ today: String) -> (Num, String) {
         let h = r.days.filter { $0.day < today }, mid = Int((Double(r.lo + r.hi) / 2).rounded())
-        guard let d = h.last else { return Num(kg: r.start ?? (r.body ? 0 : 20), reps: r.startReps.map { $0 + 1 } ?? r.lo) }
+        guard let d = h.last else { return (Num(kg: r.start ?? (r.body ? 0 : 20), reps: r.startReps.map { $0 + 1 } ?? r.lo), r.startReps != nil ? "Dołóż powtórzenie" : r.start != nil ? "Zapisz, ile powtórzeń wyszło" : r.body ? "Bez ciężaru" : "Sprawdź ciężar") }
         let e = d.best, max1 = e.kg * (1 + Double(e.reps) / 30)
         func down(_ kg: Double) -> Double { max(0, (kg / step + 1e-6).rounded(.down) * step) }
         let fit = down(max1 / (1 + Double(mid) / 30))
-        if e.kg > 0, gap(d.day, today) >= 21 { return Num(kg: down(e.kg * 0.9), reps: mid) }
+        if e.kg > 0, gap(d.day, today) >= 21 { return (Num(kg: down(e.kg * 0.9), reps: mid), "Po przerwie lżej") }
         if e.reps > r.hi {
-            if r.body { return Num(kg: e.kg + step, reps: r.lo) }
+            if r.body { return (Num(kg: e.kg + step, reps: r.lo), "Dołóż ciężar") }
             let kg = max(e.kg + step, min(fit, down(e.kg * 1.1)))
-            return Num(kg: kg, reps: min(mid, max(r.lo, Int(30 * (max1 / kg - 1) + 1e-6))))
+            return (Num(kg: kg, reps: min(mid, max(r.lo, Int(30 * (max1 / kg - 1) + 1e-6)))), "Dołóż ciężar")
         }
-        if e.kg > 0, e.reps < r.lo, h.count > 1, h[h.count - 2].best.reps < r.lo, h[h.count - 2].best.kg <= e.kg { return Num(kg: min(fit, max(0, e.kg - step)), reps: mid) }
-        return Num(kg: e.kg, reps: e.reps + 1)
+        if e.kg > 0, e.reps < r.lo, h.count > 1, h[h.count - 2].best.reps < r.lo, h[h.count - 2].best.kg <= e.kg { return (Num(kg: min(fit, max(0, e.kg - step)), reps: mid), "Zejdź z ciężaru") }
+        return (Num(kg: e.kg, reps: e.reps + 1), "Dołóż powtórzenie")
     }
 
     static func gap(_ a: String, _ b: String) -> Int {
@@ -63,6 +76,7 @@ struct GymInbox: Codable, Equatable {
     struct Put: Codable, Equatable { var key: String, id: String, num: Num, at: Date }
     var puts: [Put] = []
     var day = "", workout: String?, pick: String?, draft: Num?   // wybór ważny tylko danego dnia
+    var list: Bool?   // zamiast ćwiczenia cała lista
 }
 
 /// To, co widać: stan z aplikacji i świeże wpisy z widgetu razem.
@@ -85,7 +99,8 @@ struct GymNow {
     }
     var list: [Gym.Row] { gym.rows.filter { $0.id.hasPrefix(workout) } }
     func done(_ r: Gym.Row) -> Gym.Day? { r.days.last.flatMap { $0.day == today ? $0 : nil } }
-    func was(_ r: Gym.Row) -> Num? { r.days.last { $0.day < today }?.best }
+    func before(_ r: Gym.Row) -> Gym.Day? { r.days.last { $0.day < today } }
+    func was(_ r: Gym.Row) -> Num? { before(r)?.best }
     var row: Gym.Row? { list.first { $0.id == box.pick } ?? list.first { (done($0)?.count ?? 0) < $0.sets } ?? list.last }
     var value: Num { box.draft ?? row.map { done($0)?.last ?? Gym.goal($0, today) } ?? Num(kg: 0, reps: 1) }
     var ready: Int { list.filter { done($0) != nil }.count }
@@ -94,7 +109,8 @@ struct GymNow {
 
     mutating func act(_ kind: String, _ id: String, _ by: Double, _ now: Date, key: String) {
         switch kind {
-        case "pick": box.pick = id; box.draft = nil
+        case "pick": box.pick = id; box.draft = nil; box.list = false
+        case "list": box.list = !(box.list ?? false)
         case "step":
             guard let r = row, let i = list.firstIndex(where: { $0.id == r.id }) else { return }
             box.pick = list[(i + Int(by) + list.count) % list.count].id; box.draft = nil

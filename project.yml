@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.5"
-    CURRENT_PROJECT_VERSION: "15"
+    MARKETING_VERSION: "1.6"
+    CURRENT_PROJECT_VERSION: "16"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   Pager:
@@ -49,7 +49,14 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - Widget
+      - path: Widget
+        excludes: [Zdjecia]
+      - path: Widget/Zdjecia
+        type: folder
+        buildPhase: resources
+      - Sources/Parser.swift
+      - Sources/Lista.swift
+      - Sources/ListaView.swift
       - Sources/Board.swift
       - Sources/BoardStore.swift
       - Sources/BoardView.swift

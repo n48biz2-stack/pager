@@ -11,6 +11,7 @@ struct PagerApp: App {
 struct ContentView: View {
     @EnvironmentObject var l: Listener
     @State private var copied = false
+    @State private var entry = ""
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -46,6 +47,14 @@ struct ContentView: View {
                     }
                     LabeledContent("Widget", value: l.boardLink)
                 } header: { Text("Tablica dnia") } footer: { Text("Powiedz: Pager, i nazwa rzeczy, zrobione.") }
+                Section {
+                    TextField("Np. kupić ryż albo dentysta w piątek o 15", text: $entry).onSubmit { l.addToLista(entry); entry = "" }
+                    ForEach(l.lista.open() + l.lista.dates(Date())) { i in
+                        Button { l.toggleLista(i.id) } label: {
+                            LabeledContent { if let d = i.date { Text(d, format: i.timed ? .dateTime.day().month().hour().minute() : .dateTime.day().month()) } } label: { Label(i.text, systemImage: "circle").foregroundStyle(.primary) }
+                        }.swipeActions { Button("Usuń", role: .destructive) { l.dropLista(i.id) } }
+                    }
+                } header: { Text("Lista") } footer: { Text("Powiedz: Pager, zapisz, i co. Albo: Pager, nazwa, zrobione.") }
                 BrainSection(brain: l.brain)
                 Section("Przypomnienia") {
                     if l.reminders.isEmpty { Text("Powiedz: Pager, przypomnij o 17 zadzwonić do mamy").foregroundStyle(.secondary) }
@@ -85,7 +94,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Pager")
-            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard(); l.syncGym() } }
+            .onChange(of: phase) { if phase == .active { l.loadVoices(); l.loadBoard(); l.syncGym(); l.loadLista() } }
         }
     }
 }

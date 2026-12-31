@@ -2,15 +2,25 @@ import SwiftUI
 
 struct GymTap { let kind: String, id: String, by: Double }
 
-/// Widget Trening: lista ćwiczeń dnia i zapis serii. Same odcienie bieli, tak jak w Tablicy.
+/// Widget Trening: ćwiczenie ze zdjęciami, wskazówką i sugestią, a po dotknięciu lista całego treningu. Same odcienie bieli, tak jak w Tablicy.
 struct GymView<Tap: View>: View {
-    let g: GymNow, large: Bool
+    enum Size { case medium, large, tall }
+    let g: GymNow, size: Size, info: [String: Gym.Info]
+    let photo: (_ id: String, _ end: Bool) -> AnyView?
     @ViewBuilder let tap: (_ t: GymTap, _ label: AnyView) -> Tap
     private let ink = Color.white, gray = Color.white.opacity(0.6)
 
     var body: some View {
         if let r = g.row {
-            if large { big(r) } else { small(r) }
+            switch size {
+            case .medium: small(r)
+            case .large: if g.box.list == true { all(r) } else { card(r) }
+            case .tall:
+                VStack(spacing: 12) {
+                    card(r)
+                    if g.box.list == true { rows(r).frame(height: 214) } else { ahead(r) }
+                }
+            }
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Trening").font(.system(size: 17, weight: .bold)).foregroundStyle(ink)
@@ -20,20 +30,79 @@ struct GymView<Tap: View>: View {
     }
 
     private func num(_ n: Num, _ r: Gym.Row) -> String { (n.kg == 0 ? (r.body ? "" : "0 ") : Gym.show(n.kg) + " ") + "× \(n.reps)" }
+    private func full(_ n: Num, _ r: Gym.Row) -> String { (n.kg == 0 && r.body ? "" : Gym.show(n.kg) + " kg ") + "× \(n.reps)" }
+    private func name(_ r: Gym.Row) -> String { info[r.id].map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? r.name }
 
-    private func big(_ r: Gym.Row) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(Gym.titles[g.workout] ?? "").font(.system(size: 17, weight: .bold)).foregroundStyle(ink)
-                Text("\(g.ready) z \(g.list.count)").font(.system(size: 15)).foregroundStyle(gray)
-                Spacer(minLength: 4)
-                button("arrow.left.arrow.right", "Inny trening", .init(kind: "workout", id: "", by: 0)).frame(width: 40)
-            }.frame(height: 30)
-            VStack(spacing: 0) {
-                ForEach(g.list) { x in tap(.init(kind: "pick", id: x.id, by: 0), AnyView(line(x, x.id == r.id))).frame(maxHeight: .infinity) }
-            }.padding(.vertical, 6)
+    private var head: some View {
+        HStack(spacing: 8) {
+            button("arrow.left", "Poprzednie ćwiczenie", .init(kind: "step", id: "", by: -1)).frame(width: 40)
+            tap(.init(kind: "workout", id: "", by: 0), AnyView(HStack(spacing: 6) {
+                Text((Gym.titles[g.workout] ?? "") + " · \(g.ready) z \(g.list.count)").font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: "arrow.left.arrow.right").font(.system(size: 12, weight: .bold)).opacity(0.6)
+            }.foregroundStyle(ink).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())))
+            button("list.bullet", "Lista ćwiczeń", .init(kind: "list", id: "", by: 0)).frame(width: 40)
+            button("arrow.right", "Następne ćwiczenie", .init(kind: "step", id: "", by: 1)).frame(width: 40)
+        }.frame(height: 34)
+    }
+
+    private func card(_ r: Gym.Row) -> some View {
+        let x = info[r.id] ?? Gym.Info(), a = Gym.advice(r, g.today), was = g.before(r), d = g.done(r)
+        return VStack(alignment: .leading, spacing: 0) {
+            head
+            Text(name(r)).font(.system(size: 17, weight: .bold)).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 8)
+            Text("\(r.sets) × \(r.lo)–\(r.hi)" + (x.rir.isEmpty ? "" : " · RIR " + x.rir) + (x.rest.isEmpty ? "" : " · przerwa " + x.rest) + (x.tempo.isEmpty ? "" : " · " + x.tempo))
+                .font(.system(size: 13)).foregroundStyle(gray).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 2)
+            HStack(spacing: 12) {
+                pair(d != nil ? "Dziś, seria \(d!.count) z \(r.sets)" : was.map { "Poprzednio · " + String(Int($0.day.suffix(2))!) + "." + $0.day.dropFirst(5).prefix(2) } ?? "Poprzednio", d.map { full($0.last, r) } ?? was.map { full($0.best, r) } ?? (r.start.map { Gym.show($0) + " kg" } ?? "Brak wyniku"))
+                pair(a.1, full(a.0, r))
+            }.padding(.top, 8)
+            guide(r, x).padding(.vertical, 8)
             controls(r)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func pair(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).font(.system(size: 12)).foregroundStyle(gray).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.system(size: 17, weight: .bold)).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func guide(_ r: Gym.Row, _ x: Gym.Info) -> some View {
+        let a = photo(r.id, false), b = photo(r.id, true), text = x.how.isEmpty ? x.note : x.how
+        if size == .tall {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { frame(a); frame(b) }.frame(maxHeight: .infinity)
+                Text(text).font(.system(size: 14)).foregroundStyle(ink).lineLimit(3).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: .infinity)
+        } else {
+            HStack(spacing: 8) {
+                frame(a).frame(width: 96)
+                frame(b).frame(width: 96)
+                Text(text).font(.system(size: 12)).foregroundStyle(ink).minimumScaleFactor(0.75).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }.frame(maxHeight: .infinity)
+        }
+    }
+
+    private func frame(_ p: AnyView?) -> some View {
+        Color.white.opacity(0.06).overlay { p }.clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Cały trening zamiast ćwiczenia.
+    private func all(_ r: Gym.Row) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            head
+            rows(r).padding(.vertical, 6)
+            controls(r)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private func rows(_ r: Gym.Row) -> some View {
+        VStack(spacing: 0) { ForEach(g.list) { x in tap(.init(kind: "pick", id: x.id, by: 0), AnyView(line(x, x.id == r.id))).frame(maxHeight: .infinity) } }
+    }
+    /// Trzy następne ćwiczenia pod kartą.
+    private func ahead(_ r: Gym.Row) -> some View {
+        let i = g.list.firstIndex { $0.id == r.id } ?? 0, next = Array((g.list.dropFirst(i + 1) + g.list.prefix(i)).filter { g.done($0) == nil }.prefix(3))
+        return VStack(spacing: 2) { ForEach(next) { x in tap(.init(kind: "pick", id: x.id, by: 0), AnyView(line(x, false))).frame(height: 26) } }
     }
 
     private func line(_ x: Gym.Row, _ now: Bool) -> some View {
