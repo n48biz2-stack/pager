@@ -176,7 +176,7 @@ var ticked = board
 ticked.mark(["a", "b"], true, d(29, 12), cal); ticked.mark(["a"], true, d(30, 12), cal)
 check("tablica seria dni", ticked.streak("a", d(30, 12), cal), 2)
 check("tablica seria z wczoraj", ticked.streak("b", d(30, 12), cal), 1)
-check("tablica odpowiedź", Phrases.spoken(ticked.answer(.mark(["a"], true), d(30, 12), cal)), "Jest, kwiaty. Jeden z czterech.")
+check("tablica odpowiedź", Phrases.spoken(ticked.answer(.mark(["a"], true), d(30, 12), cal)), "Jest, kwiaty. Jedna z czterech.")
 check("tablica następna", ticked.next(d(30, 12), cal)?.item.id, "b")
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])

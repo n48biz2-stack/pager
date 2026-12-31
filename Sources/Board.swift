@@ -78,11 +78,17 @@ struct Board: Codable, Equatable {
         return .mark([pick.id] + others.map(\.id), !off)
     }
 
+    /// „Trzy z czterech." W dopełniaczu, bo sama liczba brzmiałaby nieporadnie.
+    static func count(_ n: Int, _ all: Int) -> String {
+        let a = ["Zero", "Jedna", "Dwie", "Trzy", "Cztery", "Pięć", "Sześć", "Siedem", "Osiem"], b = ["zera", "jednej", "dwóch", "trzech", "czterech", "pięciu", "sześciu", "siedmiu", "ośmiu"]
+        return a.indices.contains(n) && b.indices.contains(all) ? "\(a[n]) z \(b[all])." : "\(n) z \(all)."
+    }
+
     func answer(_ s: Said, _ now: Date, _ calendar: Calendar = .current) -> String {
         let done = done(now, calendar), names = { (ids: [String]) in items.filter { ids.contains($0.id) }.map { $0.name.lowercased() }.joined(separator: " i ") }
         switch s {
         case .mark(let ids, let on):
-            return (on ? "Jest, " : "Cofnięte, ") + names(ids) + ". " + (done.count == items.count ? "Komplet." : "\(done.count) z \(items.count).")
+            return (on ? "Jest, " : "Cofnięte, ") + names(ids) + ". " + (done.count == items.count ? "Komplet." : Self.count(done.count, items.count))
         case .left:
             let left = items.map(\.id).filter { !done.contains($0) }
             return left.isEmpty ? "Nic, komplet." : "Zostało: " + items.filter { left.contains($0.id) }.map { $0.name.lowercased() }.joined(separator: ", ") + "."
