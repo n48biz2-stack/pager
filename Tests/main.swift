@@ -339,7 +339,7 @@ check("najbliższe trzy dni", Repeat.upcoming(Repeat.all, 1020, d(30, 12), cal).
 check("najbliższy odległy", Repeat.upcoming([3], 600, d(30, 12), cal), [dt(2027, 1, 5, 10)])
 check("zmiana czasu", Repeat.next(Repeat.all, 1020, after: dt(2027, 3, 27, 18), cal), dt(2027, 3, 28, 17))
 check("opis dni", [Repeat.label(Repeat.all), Repeat.label([2, 5]), Repeat.label([1, 3])], ["codziennie", "w poniedziałki i czwartki", "we wtorki i niedziele"])
-check("mówione", Phrases.spoken(Repeat.say(Repeat.all, [600, 1200])), "codziennie o dziesiątej i o dwudziestej")
+check("mówione", Phrases.spoken(Repeat.say(Repeat.all, [600, 1200])), "Codziennie o dziesiątej i o dwudziestej.")
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)

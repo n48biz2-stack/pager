@@ -189,7 +189,11 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard band.on else { return }
         let now = Date(), daily = board.daily(now, days: 3) { self.onWrist($0) }
         let terms = Set(lista.items.filter { i in i.date != nil && reminders.contains { $0.id == i.id && $0.date < i.date! } }.map(\.id))
-        let coming = reminders.flatMap { r in r.days.map { d in Repeat.upcoming(d, r.minute ?? 0, now).map { (r, $0) } } ?? (r.date > now ? [(r, r.date)] : []) }
+        var coming: [(Reminder, Date)] = []
+        for r in reminders {
+            if let days = r.days { for at in Repeat.upcoming(days, r.minute ?? 0, now) { coming.append((r, at)) } }
+            else if r.date > now { coming.append((r, r.date)) }
+        }
         band.plan(coming.map { r, date in
                       let at = UInt32(date.timeIntervalSince1970)
                       return r.pulses.map { BandPlan.Want(at: at, pulses: $0) } ?? BandPlan.Want(at: at, term: terms.contains(r.id))
