@@ -73,14 +73,19 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static weak var current: Listener?
     static var pressed = false
 
+    private var leaving = false   // mówi „nie słucham” i zaraz się wyłączy
+
+    /// Włącza albo wyłącza słuchanie.
     func press() {
         guard running else { start(); return }
-        guard !learning, !thinking else { return }
+        guard !leaving else { return }
+        dropQuestion()
         pending = nil
         asking = nil
         answering = false
-        wantsQuestion = .distantPast   // czas liczy się od końca „słucham cię"
-        say(.question)
+        wantsQuestion = nil
+        leaving = true
+        say(.bye)
     }
 
     override init() {
@@ -144,6 +149,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         lesson?.cancel()
         endLesson()
         running = false
+        leaving = false
         startedAt = nil
         timer?.invalidate()
         timer = nil
@@ -626,6 +632,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func spoken() {
         DispatchQueue.main.async {
             self.speaking = false
+            if self.leaving { self.stop(); return }
             if self.thinking { return }   // Bielik jeszcze liczy, nasłuch wróci po odpowiedzi
             if self.wantsQuestion != nil { self.wantsQuestion = Date().addingTimeInterval(8) }
             if self.asking != nil { self.asking?.until = Date().addingTimeInterval(8) }
@@ -645,6 +652,10 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let sound = lastSound
         lock.unlock()
         level = shown
+        if leaving {
+            if now.timeIntervalSince(speakingSince) > 4 { stop() }
+            return
+        }
         finish()
         // Po zerwaniu dźwięku system nie zawsze zgłasza koniec mówienia, a wtedy aplikacja zostałaby głucha.
         if speaking, now.timeIntervalSince(speakingSince) > 20 {

@@ -3,11 +3,12 @@ import Foundation
 /// Co Pager mówi. Każdy zwrot ma kilka wersji, losowanych tak, żeby ta sama nie padła dwa razy z rzędu.
 /// Zdania nie zdradzają płci mówiącego, a liczby są słowami, bo głos czyta je wtedy naturalnie.
 enum Phrases {
-    enum Kind: String, CaseIterable { case saved, start, alive, noSet, again, which, reps, numbers, giveUp, question, noBrain, dunno, noReminder, noTime, nothing, undone, willRemind, remind }
+    enum Kind: String, CaseIterable { case saved, start, bye, alive, noSet, again, which, reps, numbers, giveUp, question, noBrain, dunno, noReminder, noTime, nothing, undone, willRemind, remind }
 
     static let all: [Kind: [String]] = [
         .saved: ["Okej, mam to.", "Jest, zapisane.", "Dobra, wpisane.", "Mam."],
         .start: ["Hej, jestem. Słucham.", "Okej, słucham."],
+        .bye: ["Okej, nie słucham."],
         .alive: ["Słucham.", "Dalej tu jestem.", "Jestem, słucham."],
         .noSet: ["No, słucham cię.", "Dawaj, co to było?"],
         .again: ["Możesz powtórzyć?", "Powiedz to jeszcze raz."],
