@@ -13,7 +13,7 @@ struct Gym: Codable, Equatable {
     struct Info: Codable, Equatable { var name = "", rir = "", rest = "", tempo = "", warm = false, note = "", how = "" }
     struct Spec: Codable {
         var plan: [String: [Int]] = [:], start: [String: [Double?]] = [:], info: [String: Info] = [:]
-        init() {}
+        init(plan: [String: [Int]] = [:], start: [String: [Double?]] = [:], info: [String: Info] = [:]) { self.plan = plan; self.start = start; self.info = info }
         init(from d: Decoder) throws {
             let c = try d.container(keyedBy: CodingKeys.self)
             plan = try c.decodeIfPresent([String: [Int]].self, forKey: .plan) ?? [:]
