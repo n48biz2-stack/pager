@@ -11,6 +11,8 @@ struct PagerApp: App {
 struct ContentView: View {
     @EnvironmentObject var l: Listener
     @State private var copied = false
+    @State private var pasted: Paste?
+    @State private var pasteInfo = ""
     @State private var entry = ""
     @Environment(\.scenePhase) private var phase
 
@@ -38,12 +40,21 @@ struct ContentView: View {
                             ForEach(l.options(row.element), id: \.id) { e in Button("To było: " + e.name) { l.move(row.element, to: e.id) } }
                         }
                     }
+                    Button("Wklej trening") {
+                        let p = l.readPaste(UIPasteboard.general.string ?? "")
+                        if p.sets.isEmpty { pasteInfo = "W schowku nie ma serii." } else { pasteInfo = ""; pasted = p }
+                    }
+                    if !pasteInfo.isEmpty { Text(pasteInfo).foregroundStyle(.secondary) }
                     if !l.today.isEmpty {
                         Button(copied ? "Skopiowane" : "Kopiuj dzisiejsze serie") { UIPasteboard.general.string = l.today; copied = true }
                     }
                     if !l.saved.isEmpty { Button("Cofnij ostatnią", role: .destructive) { l.undo() } }
                 }
                 .onChange(of: l.saved.count) { copied = false }
+                .alert(l.todayCount == 0 ? "Zapisać trening?" : "Zastąpić dzisiejsze serie (\(l.todayCount))?", isPresented: Binding(get: { pasted != nil }, set: { if !$0 { pasted = nil } }), presenting: pasted) { p in
+                    Button("Zapisz \(p.sets.count)") { pasteInfo = l.storePaste(p) }
+                    Button("Anuluj", role: .cancel) {}
+                } message: { Text($0.preview) }
                 Section {
                     if l.board.items.isEmpty { Text("Czeka na listę rzeczy").foregroundStyle(.secondary) }
                     ForEach(l.board.items) { i in

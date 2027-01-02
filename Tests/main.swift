@@ -428,6 +428,53 @@ check("nie poprawka", fx("co mam na liście"), nil)
 check("nie poprawka 2", fx("zmień nic"), nil)
 check("sąsiedzi skosu", Plan.rivals("ua1").map(\.id), ["ub1"])
 check("mówi maszyna", Plan.find("ub1").map(Plan.spoken), "Wyciskanie na maszynie")
+// Wklejony trening, zapis taki, jak na co dzień, z literówką.
+let wkl = """
+wyciskanie na maszynie 147x10
+156x6
+156x6
+
+sciaganie drazka 73x10
+79x7
+79x6
+
+rozpietki brama
+36x10
+41x8
+
+narciarz jednoracz 32x10
+32x6
+
+ohp 
+65x7
+65x6
+
+szrugsy 40x10
+40x10
+
+tyl barku
+67x8
+67x7
+
+triceps jesnoracz
+27x8
+27x5
+
+biceps modlitewnik jednoracz
+17,5 x 5
+17,5 x 5
+
+szyje obie jak ostatnio
+"""
+let wp = Paste.parse(wkl) { _ in [SetEntry(id: "ua10", kg: 0, reps: 18), SetEntry(id: "ua10", kg: 0, reps: 18)] }
+check("wklejone wszystko", wp.sets.map { "\($0.id) \(Parser.show($0.kg))x\($0.reps)" },
+      ["ub1 147x10", "ub1 156x6", "ub1 156x6", "ub2 73x10", "ub2 79x7", "ub2 79x6", "ub3 36x10", "ub3 41x8", "ub4 32x10", "ub4 32x6", "ub5 65x7", "ub5 65x6", "ub6 40x10", "ub6 40x10",
+       "ub7 67x8", "ub7 67x7", "ub8 27x8", "ub8 27x5", "ub9 17,5x5", "ub9 17,5x5", "ub10 0x18", "ub10 0x18", "ub11 0x18", "ub11 0x18"])
+check("wklejone bez resztek", wp.unknown, [])
+let wq = Paste.parse("skos 90 na 6, 90 na 5\npodciąganie x8\nsauna 20 minut\n100x5\ntył barku 67x8") { _ in [] }
+check("wklejone inne zapisy", wq.sets.map { "\($0.id) \(Parser.show($0.kg))x\($0.reps)" }, ["ua1 90x6", "ua1 90x5", "ua4 0x8", "ua9 67x8"])
+check("wklejone nieznane", wq.unknown, ["sauna 20 minut", "100x5"])
+check("wklejone śmieci", Paste.parse("cześć, co słychać") { _ in [] }.sets, [])
 check("czyszczenie", Talk.clean("Na skosie idziesz do przodu o 2,5 kg (90 - 87,5 = 2,5 kg)."), ["Na skosie idziesz do przodu o 2,5 kilo."])
 check("dwa zdania", Talk.clean("**Dasz radę!** Zrób jeszcze jedną. A potem odpocznij. I"), ["Dasz radę!", "Zrób jeszcze jedną."])
 check("uczciwe", Talk.honest("Na skosie idziesz do przodu o 2,5 kilo.", facts: "Skos 8 dni temu: 90 kg na 6. Skos wczoraj: 92,5 kg na 5."), true)

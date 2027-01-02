@@ -837,6 +837,42 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
     func move(_ line: String, to id: String) { if let e = entry(line) { replace(line, with: SetEntry(id: id, kg: e.kg, reps: e.reps)) } }
 
+    /// Wklejony trening. Wyniki „jak ostatnio" bierze z poprzedniego dnia, także z bliźniaczego ćwiczenia w drugim treningu.
+    func readPaste(_ text: String) -> Paste {
+        let today = Board.day(Date())
+        return Paste.parse(text) { e in
+            let same = Plan.all.filter { $0.name == e.name }.map(\.id)
+            let old = self.saved.compactMap { l -> (String, SetEntry)? in
+                guard let x = self.entry(l), same.contains(x.id), let t = Self.date(self.parts(l)[0]) else { return nil }
+                let d = Board.day(t)
+                return d < today ? (d, x) : nil
+            }
+            if let day = old.map(\.0).max() { return old.filter { $0.0 == day }.map(\.1) }
+            let rows = self.gym.rows.filter { same.contains($0.id) }
+            guard let b = rows.compactMap({ r in r.days.last { $0.day < today } }).max(by: { $0.day < $1.day })?.best else { return [] }
+            return Array(repeating: SetEntry(id: e.id, kg: b.kg, reps: b.reps), count: rows.first { $0.id == e.id }?.sets ?? 1)
+        }
+    }
+
+    private func isToday(_ line: String) -> Bool { Self.date(parts(line)[0]).map { Board.day($0) == Board.day(Date()) } ?? false }
+    var todayCount: Int { saved.filter(isToday).count }
+
+    /// Wklejony trening zastępuje wszystkie dzisiejsze serie, żeby nic się nie zdublowało.
+    func storePaste(_ p: Paste) -> String {
+        guard !p.sets.isEmpty else { return "Nie ma czego zapisać." }
+        let before = saved, now = Date()
+        saved.removeAll(where: isToday)
+        for (i, s) in p.sets.enumerated() {
+            saved.append("\(Self.stamp(now.addingTimeInterval(Double(i - p.sets.count)))) | \(s.id) | \(Plan.find(s.id)?.name ?? s.id) | \(Parser.show(s.kg)) x \(s.reps)")
+        }
+        guard writeSets() else { saved = before; note("BŁĄD: wklejony trening niezapisany"); return "Nie udało się zapisać." }
+        tapSaved = nil
+        note("WKLEJONE: serii \(p.sets.count)")
+        sync.changed()
+        syncGym()
+        return "Zapisane, serii: \(p.sets.count)."
+    }
+
     private func fixLast(_ text: String) -> Bool {
         guard let line = saved.last, let old = entry(line), let new = Parser.fix(text, last: old, preference: preference()), let e = Plan.find(new.id) else { return false }
         guard replace(line, with: new) else { tell(["Uwaga, nie udało mi się tego zapisać."]); return true }
