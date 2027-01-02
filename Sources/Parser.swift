@@ -69,7 +69,7 @@ enum Plan {
     /// Nazwy tak, jak się je mówi na siłowni.
     static let short: [String: String] = [
         "ua1": "Skos", "ua2": "Wiosło", "ua3": "Rozpiętki", "ua4": "Podchwyt", "ua5": "Wznosy bokiem", "ua6": "Młotkowe", "ua7": "Triceps nad głową", "ua8": "Biceps",
-        "la3": "Brzuch", "la4": "Wspięcia", "la5": "Prostowanie nogi", "la7": "Przywodzenie", "ub1": "Wyciskanie", "ub2": "Ściąganie", "ub3": "Rozpiętki",
+        "la3": "Brzuch", "la4": "Wspięcia", "la5": "Prostowanie nogi", "la7": "Przywodzenie", "ub2": "Ściąganie", "ub3": "Rozpiętki",
         "ub5": "Wyciskanie nad głowę", "ub8": "Triceps", "ub9": "Modlitewnik", "lb1": "Martwy ciąg", "lb2": "Suwnica", "lb3": "Palce do drążka", "lb4": "Wspięcia",
         "lb5": "Uginanie nogi", "lb7": "Odwodzenie",
     ]
@@ -87,6 +87,29 @@ enum Plan {
             let heard = (plain + zip(plain, plain.dropFirst()).map { $0 + $1 }).map(sound)
             return find(preference) { stem in let s = sound(stem); return heard.contains { near(s, $0) } }
         }()
+    }
+
+    /// Ćwiczenia, do których wypowiedziana nazwa pasuje równie dobrze: samo „wyciskanie" to i skos, i maszyna.
+    static func ties(_ words: [String]) -> [Exercise] {
+        let hits = all.map { e in (e, e.aliases.filter { $0.allSatisfy { s in words.contains { $0.hasPrefix(s) } } }.map(\.count).max() ?? 0) }
+        let top = hits.map(\.1).max() ?? 0
+        return top == 0 ? [] : hits.filter { $0.1 == top }.map(\.0)
+    }
+
+    /// Ćwiczenia, z którymi to najłatwiej pomylić, bo mają wspólną krótką nazwę.
+    static func rivals(_ id: String) -> [Exercise] {
+        guard let e = find(id) else { return [] }
+        let short = e.aliases.filter { $0.count == 1 }
+        return all.filter { o in o.id != id && o.aliases.contains { short.contains($0) } }
+    }
+
+    /// „to było na maszynie": najpierw sąsiad o podobnej nazwie, dopiero potem dowolne ćwiczenie.
+    static func correction(_ words: [String], from id: String, preference: [String]) -> Exercise? {
+        func has(_ stem: String) -> Bool { words.contains { $0.hasPrefix(stem) } }
+        let shared = Set(find(id)?.aliases.flatMap { $0 } ?? [])
+        let near = rivals(id).map { o in (o, Set(o.aliases.flatMap { $0 }).subtracting(shared).filter(has).count) }.filter { $0.1 > 0 }
+        if let top = near.map(\.1).max() { return near.first { $0.1 == top }?.0 }
+        return match(words, preference: preference).flatMap { $0.id == id ? nil : $0 }
     }
 
     static func sound(_ w: String) -> [Character] {
@@ -244,7 +267,7 @@ enum Parser {
 
     /// Ćwiczenie z nazwy albo numeru, a gdy nie padło, to ostatnio robione.
     /// `patient`: minęła dłuższa cisza, więc samo „105" to najpewniej „100 na 5" sklejone przez rozpoznawanie.
-    static func set(_ text: String, preference: [String], recent: String?, patient: Bool = false) -> SetEntry? {
+    static func set(_ text: String, preference: [String], recent: String?, patient: Bool = false, usual: [String: Double] = [:]) -> SetEntry? {
         let t = tokens(text), nums = numbers(t)
         guard let last = nums.last else { return nil }
         let words = t.map(\.norm)
@@ -263,7 +286,28 @@ enum Parser {
         else { return nil }
         let reps = Int(last.value)
         guard (0...500).contains(kg), (1...50).contains(reps) else { return nil }
+        // Gdy nazwa pasuje do kilku ćwiczeń, a ciężar jest o wiele za duży na wybrane i zwykły dla innego, chodzi o to drugie.
+        if e != nil, let u = usual[ex.id], u > 0, kg > u * 1.25 {
+            let fit = Plan.ties(words).filter { $0.id != ex.id }.compactMap { o in usual[o.id].map { (o.id, abs(kg / max($0, 1) - 1)) } }.filter { $0.1 <= 0.2 }.min { $0.1 < $1.1 }
+            if let fit { return SetEntry(id: fit.0, kg: kg, reps: reps) }
+        }
         return SetEntry(id: ex.id, kg: kg, reps: reps)
+    }
+
+    /// „Popraw na maszynę", „to było na maszynie", „popraw na 140 na 8": nowa wersja ostatniej serii.
+    static func fix(_ text: String, last: SetEntry, preference: [String]) -> SetEntry? {
+        let t = tokens(text), w = t.map(\.norm), nums = numbers(t)
+        let starts = w.first.map { $0.hasPrefix("popraw") || $0.hasPrefix("zmien") } ?? false
+        let was = zip(w, w.dropFirst()).contains { ($0 == "to" && $1.hasPrefix("byl")) || ($0.hasPrefix("mial") && $1 == "byc") }
+        guard starts || was, !w.contains("kiedy"), !w.contains("ile") else { return nil }
+        var out = last
+        if let e = Plan.correction(w, from: last.id, preference: preference) { out = SetEntry(id: e.id, kg: out.kg, reps: out.reps) }
+        func has(_ s: [String]) -> Bool { w.contains { x in s.contains { x.hasPrefix($0) } } }
+        if nums.count == 2 { out = SetEntry(id: out.id, kg: nums[0].value, reps: Int(nums[1].value)) }
+        else if nums.count == 1, has(["powtorz", "razy"]) { out = SetEntry(id: out.id, kg: out.kg, reps: Int(nums[0].value)) }
+        else if nums.count == 1, has(["ciezar", "kilo", "kg"]) { out = SetEntry(id: out.id, kg: nums[0].value, reps: out.reps) }
+        guard out != last, (0...500).contains(out.kg), (1...50).contains(out.reps) else { return nil }
+        return out
     }
 
     static func missing(_ text: String, preference: [String], recent: String?) -> Missing {
@@ -274,10 +318,10 @@ enum Parser {
     }
 
     /// Odpowiedź na dopytanie: albo cała seria od nowa, albo tylko brakujący kawałek.
-    static func answer(_ text: String, to before: String, preference: [String], recent: String?, patient: Bool = false) -> SetEntry? {
+    static func answer(_ text: String, to before: String, preference: [String], recent: String?, patient: Bool = false, usual: [String: Double] = [:]) -> SetEntry? {
         let t = tokens(text)
-        if numbers(t).count >= 2, Plan.match(t.map(\.norm), preference: preference) != nil { return set(text, preference: preference, recent: nil, patient: patient) }
-        return set(before + " " + text, preference: preference, recent: recent, patient: patient)
+        if numbers(t).count >= 2, Plan.match(t.map(\.norm), preference: preference) != nil { return set(text, preference: preference, recent: nil, patient: patient, usual: usual) }
+        return set(before + " " + text, preference: preference, recent: recent, patient: patient, usual: usual)
     }
 
     static func show(_ x: Double) -> String {

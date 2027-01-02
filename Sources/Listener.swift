@@ -566,8 +566,8 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if command == .set {
             let patient = quiet > 3, before = answering ? asking?.before ?? "" : ""
             let entry = answering
-                ? Parser.answer(text, to: before, preference: preference(), recent: recent()?.id, patient: patient)
-                : Parser.set(text, preference: preference(), recent: recent()?.id, patient: patient)
+                ? Parser.answer(text, to: before, preference: preference(), recent: recent()?.id, patient: patient, usual: usual)
+                : Parser.set(text, preference: preference(), recent: recent()?.id, patient: patient, usual: usual)
             guard entry != nil || patient else { return }
             let round = answering ? asking?.round ?? 1 : 0
             pending = nil
@@ -594,7 +594,7 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             tell(on ? ["Zaczynamy."] + (next().map { [$0] } ?? []) : ["Koniec treningu."])
             return
         }
-        if repeating(text) || vibrate(text) { return }
+        if fixLast(text) || repeating(text) || vibrate(text) { return }
         loadBoard()
         if let said = board.said(Parser.tokens(text).map(\.norm), Date()) {
             if case .mark(let ids, let on) = said { mark(ids, on) }
@@ -801,7 +801,47 @@ final class Listener: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard let l = saved.last(where: { parts($0).count == 4 }), let t = Self.date(parts(l)[0]), let e = Plan.find(parts(l)[1]) else {
             return Plan.preference(current: nil, last: "ua")   // Upper A zrobiony 28.12, zanim powstała ta wersja
         }
-        return Plan.preference(current: Date().timeIntervalSince(t) < 4 * 3600 ? e.workout : nil, last: e.workout)
+        // Przed pierwszą serią liczy się trening wybrany dziś w widgecie.
+        let box = Vault.read("trening-widget", GymInbox.self), picked = box.flatMap { $0.day == Board.day(Date()) ? $0.workout : nil }
+        return Plan.preference(current: Date().timeIntervalSince(t) < 4 * 3600 ? e.workout : picked, last: e.workout)
+    }
+
+    /// Zwykły ciężar w każdym ćwiczeniu, żeby rozstrzygać nazwy, które pasują do dwóch.
+    private var usual: [String: Double] {
+        gym.rows.reduce(into: [:]) { if let kg = $1.days.last?.best.kg ?? $1.start { $0[$1.id] = kg } }
+    }
+
+    // MARK: Poprawianie serii
+
+    private func entry(_ line: String) -> SetEntry? {
+        let p = parts(line)
+        guard p.count == 4, Plan.find(p[1]) != nil else { return nil }
+        let n = p[3].components(separatedBy: " x ")
+        guard n.count == 2, let kg = Double(n[0].replacingOccurrences(of: ",", with: ".")), let reps = Int(n[1]) else { return nil }
+        return SetEntry(id: p[1], kg: kg, reps: reps)
+    }
+
+    /// Ćwiczenia, na które wiersz można przepisać jednym dotknięciem.
+    func options(_ line: String) -> [Exercise] { entry(line).map { Plan.rivals($0.id) } ?? [] }
+
+    /// Podmienia serię, zachowując jej godzinę.
+    @discardableResult func replace(_ line: String, with new: SetEntry) -> Bool {
+        guard let i = saved.lastIndex(of: line), let e = Plan.find(new.id) else { return false }
+        saved[i] = "\(parts(line)[0]) | \(e.id) | \(e.name) | \(Parser.show(new.kg)) x \(new.reps)"
+        guard writeSets() else { saved[i] = line; note("BŁĄD: poprawka niezapisana"); return false }
+        note("POPRAWIONE: \(line) na \(saved[i])")
+        tapSaved = nil
+        sync.changed()
+        syncGym()
+        return true
+    }
+    func move(_ line: String, to id: String) { if let e = entry(line) { replace(line, with: SetEntry(id: id, kg: e.kg, reps: e.reps)) } }
+
+    private func fixLast(_ text: String) -> Bool {
+        guard let line = saved.last, let old = entry(line), let new = Parser.fix(text, last: old, preference: preference()), let e = Plan.find(new.id) else { return false }
+        guard replace(line, with: new) else { tell(["Uwaga, nie udało mi się tego zapisać."]); return true }
+        say(.saved, [("Poprawione. " + Phrases.set(Plan.spoken(e), kg: new.kg, reps: new.reps), true)])
+        return true
     }
 
     private func ask(_ kind: Phrases.Kind, before: String, round: Int) {

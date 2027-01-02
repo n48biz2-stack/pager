@@ -33,7 +33,11 @@ struct ContentView: View {
                 }
                 Section("Zapisane serie") {
                     if l.saved.isEmpty { Text("Powiedz: zapisz serię, przysiad, 120 na 5").foregroundStyle(.secondary) }
-                    ForEach(Array(l.saved.suffix(10).reversed().enumerated()), id: \.offset) { Text($0.element) }
+                    ForEach(Array(l.saved.suffix(10).reversed().enumerated()), id: \.offset) { row in
+                        Text(row.element).contextMenu {
+                            ForEach(l.options(row.element), id: \.id) { e in Button("To było: " + e.name) { l.move(row.element, to: e.id) } }
+                        }
+                    }
                     if !l.today.isEmpty {
                         Button(copied ? "Skopiowane" : "Kopiuj dzisiejsze serie") { UIPasteboard.general.string = l.today; copied = true }
                     }
